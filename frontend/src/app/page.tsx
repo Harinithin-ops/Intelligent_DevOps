@@ -1,98 +1,382 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import {
-  Activity, Bell, Bot, Box, Cable, ChevronLeft, ChevronRight, CircleAlert,
-  CloudCog, Coins, FolderGit2, Gauge, GitBranch, HeartPulse, Menu,
-  PlayCircle, Radar, RefreshCw, ScanSearch, ServerCog, ShieldCheck,
+  Activity,
+  Bell,
+  Bot,
+  ChevronLeft,
+  ChevronRight,
+  CircleAlert,
+  CloudCog,
+  Coins,
+  FolderGit2,
+  Gauge,
+  GitBranch,
+  HeartPulse,
+  Menu,
+  PlayCircle,
+  RefreshCw,
+  ScanSearch,
+  ServerCog,
 } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-type Dashboard = {
-  environment: string;
-  services: { api: string; database: string; monitoring: string };
-  metrics: Record<string, number>;
-  series: Record<string, Array<{ timestamp: string; value: number }>>;
-};
+import { OperationsSection } from "@/components/OperationsSections";
+import { OverviewSection } from "@/components/OverviewSection";
+import { ProjectsSection } from "@/components/ProjectsSection";
+import { apiRequest, getApiBaseUrl, setCsrfToken } from "@/services/api";
+import type { DashboardOverview, PaginatedProjects, Project, User } from "@/types/api";
 
 const navigation = [
-  ["Overview", Gauge], ["Projects", FolderGit2], ["CI/CD Pipelines", GitBranch],
-  ["Deployments", PlayCircle], ["Infrastructure", ServerCog], ["Live Monitoring", Activity],
-  ["AI Intelligence", Bot], ["Self-Healing", HeartPulse], ["Security Scanner", ScanSearch],
-  ["Incident Management", CircleAlert], ["Cost Optimization", Coins],
+  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2]] },
+  { title: "Delivery", items: [["CI/CD Pipelines", GitBranch], ["Deployments", PlayCircle]] },
+  { title: "Operations", items: [["Infrastructure", ServerCog], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
+  { title: "Insights", items: [["AI Intelligence", Bot], ["Security Scanner", ScanSearch], ["Cost Optimization", Coins]] },
 ] as const;
-
-const metricCards = [
-  ["Projects", "projects", FolderGit2, "Registered projects"],
-  ["Running apps", "running_applications", Box, "Connected runtimes"],
-  ["Successful deploys", "successful_deployments", ShieldCheck, "Recorded deployments"],
-  ["Failed deploys", "failed_deployments", CircleAlert, "Recorded deployments"],
-] as const;
-
-function MetricCard({ label, value, detail, Icon }: { label: string; value: number; detail: string; Icon: typeof FolderGit2 }) {
-  return <article className="metric-card"><div className="metric-label"><span>{label}</span><Icon size={17} strokeWidth={1.7} /></div><strong>{value}</strong><small>{detail}</small></article>;
-}
-
-function EmptyChart({ title, source }: { title: string; source: string }) {
-  return <section className="panel chart-panel"><div className="panel-heading"><div><h2>{title}</h2><p>{source}</p></div><span className="data-badge">No telemetry</span></div><div className="empty-chart"><Activity size={22} strokeWidth={1.25} /><p>Connect monitoring to plot this chart.</p></div></section>;
-}
-
-function LiveChart({ title, data }: { title: string; data: Array<{ timestamp: string; value: number }> }) {
-  return <section className="panel chart-panel"><div className="panel-heading"><div><h2>{title}</h2><p>Live monitoring data</p></div><span className="live-badge">Live</span></div><div className="chart-canvas"><ResponsiveContainer width="100%" height={222}><AreaChart data={data} margin={{ top: 8, right: 4, left: -22, bottom: 0 }}><defs><linearGradient id="chart-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#67c99a" stopOpacity={0.32} /><stop offset="100%" stopColor="#67c99a" stopOpacity={0} /></linearGradient></defs><CartesianGrid stroke="#28323d" strokeDasharray="3 6" vertical={false} /><XAxis dataKey="timestamp" tickLine={false} axisLine={false} tick={{ fill: "#7f8b97", fontSize: 10 }} /><YAxis tickLine={false} axisLine={false} tick={{ fill: "#7f8b97", fontSize: 10 }} /><Tooltip contentStyle={{ background: "#141b22", border: "1px solid #2d3844", borderRadius: 10 }} labelStyle={{ color: "#aeb8c1" }} /><Area type="monotone" dataKey="value" stroke="#67c99a" strokeWidth={2} fill="url(#chart-fill)" /></AreaChart></ResponsiveContainer></div></section>;
-}
 
 export default function Home() {
-  const [dashboard, setDashboard] = useState<Dashboard | null>(null);
+  const [dashboard, setDashboard] = useState<DashboardOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-
-  const loadDashboard = async () => {
-    setRefreshing(true); setError(null);
-    try {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-      const response = await fetch(`${apiUrl}/api/dashboard/overview`, { cache: "no-store" });
-      if (!response.ok) throw new Error();
-      setDashboard((await response.json()) as Dashboard);
-    } catch { setError("Dashboard data is unavailable. Confirm that the API is running, then retry."); }
-    finally { setRefreshing(false); }
-  };
+  const [user, setUser] = useState<User | null>(null);
+  const [checkingSession, setCheckingSession] = useState(true);
+  const [submittingAuth, setSubmittingAuth] = useState(false);
+  const [authError, setAuthError] = useState("");
+  const [githubSignInConfigured, setGithubSignInConfigured] = useState(false);
+  const [authMode, setAuthMode] = useState<"login" | "register">("login");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [totalProjects, setTotalProjects] = useState(0);
+  const [projectError, setProjectError] = useState<string | null>(null);
+  const [pageOffset, setPageOffset] = useState(0);
+  const pageLimit = 10;
 
   useEffect(() => {
-    const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-    void fetch(`${apiUrl}/api/dashboard/overview`, { cache: "no-store" })
-      .then((response) => {
-        if (!response.ok) throw new Error();
-        return response.json() as Promise<Dashboard>;
-      })
-      .then(setDashboard)
-      .catch(() => setError("Dashboard data is unavailable. Confirm that the API is running, then retry."));
+    void apiRequest<{ configured: boolean }>("/api/auth/github/status")
+      .then((status) => setGithubSignInConfigured(status.configured))
+      .catch(() => setGithubSignInConfigured(false));
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get("auth_error");
+    if (!code) return;
+    const messages: Record<string, string> = {
+      github_not_configured: "GitHub sign-in needs GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET, and the exact callback URL in the backend .env.",
+      github_cancelled: "GitHub sign-in was cancelled.",
+      github_state_invalid: "GitHub sign-in expired or failed its security check. Please try again.",
+      github_token_failed: "GitHub did not issue an access token. Check the OAuth App credentials and callback URL.",
+      github_exchange_failed: "IntelliDeploy could not verify your GitHub account. Check the App credentials and try again.",
+      github_email_unavailable: "GitHub did not return a verified email address. Add and verify an email in GitHub, then try again.",
+      github_account_conflict: "This email is already linked to a different GitHub account. Sign in with the linked account or use a different email.",
+      github_account_disabled: "This IntelliDeploy account is disabled. Contact your administrator.",
+    };
+    const timer = window.setTimeout(() => setAuthError(messages[code] ?? "GitHub sign-in failed. Please try again."), 0);
+    window.history.replaceState({}, "", window.location.pathname);
+    return () => window.clearTimeout(timer);
   }, []);
-  const cpuData = useMemo(() => dashboard?.series.cpu ?? [], [dashboard]);
-  const chooseSection = (name: string) => { setActive(name); setMobileOpen(false); };
 
-  return <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
-    <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
-      <div className="brand-row"><div className="brand-mark">ID</div><span className="brand-name">IntelliDeploy</span><button className="icon-button collapse-button" onClick={() => setCollapsed(!collapsed)} aria-label="Collapse sidebar">{collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}</button></div>
-      <nav className="nav-list">{navigation.map(([name, Icon]) => <button key={name} className={`nav-item ${active === name ? "active" : ""}`} onClick={() => chooseSection(name)} title={name}><Icon size={18} strokeWidth={1.7} /><span>{name}</span></button>)}</nav>
-      <div className="sidebar-bottom"><button className="nav-item" onClick={() => chooseSection("Settings")} title="Settings"><CloudCog size={18} strokeWidth={1.7} /><span>Settings</span></button><div className="environment-card"><span className="status-pip good" /><div><strong>Local environment</strong><small>Development only</small></div></div></div>
-    </aside>
-    {mobileOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
-    <main className="workspace">
-      <header className="workspace-header"><div className="title-group"><button className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation"><Menu size={20} /></button><div><p className="section-kicker">Control plane</p><h1>{active}</h1></div></div><div className="header-actions"><button className="icon-button" aria-label="Notifications"><Bell size={18} strokeWidth={1.7} /></button><button className="refresh-button" onClick={() => void loadDashboard()} disabled={refreshing}><RefreshCw size={15} className={refreshing ? "spin" : ""} />{refreshing ? "Refreshing" : "Refresh"}</button><div className="operator">HN</div></div></header>
-      {active !== "Overview" ? <section className="module-placeholder"><div className="placeholder-icon"><Cable size={24} strokeWidth={1.4} /></div><h2>{active} is prepared for its next module.</h2><p>The navigation works today. This section will connect to real records when its backend integration is implemented.</p><button className="refresh-button" onClick={() => chooseSection("Overview")}>Back to overview</button></section> : <div className="dashboard-content">
-        {error && <section className="error-banner"><CircleAlert size={18} /><div><strong>Could not load the overview</strong><p>{error}</p></div><button onClick={() => void loadDashboard()}>Retry</button></section>}
-        {!dashboard && !error ? <div className="skeleton-layout" aria-label="Loading dashboard"><div className="skeleton title-skeleton" /><div className="metric-grid">{Array.from({ length: 4 }).map((_, index) => <div className="skeleton metric-skeleton" key={index} />)}</div><div className="skeleton chart-skeleton" /></div> : dashboard && <>
-          <section className="overview-intro"><div><p className="section-kicker">{dashboard.environment}</p><h2>System posture at a glance.</h2><p>Counts below are current platform records. Telemetry stays empty until a monitoring source is connected.</p></div><div className="service-summary"><span className={`status-pip ${dashboard.services.api === "ok" ? "good" : "bad"}`} /><span>API {dashboard.services.api}</span><span className="separator">/</span><span className={`status-pip ${dashboard.services.database === "ok" ? "good" : "bad"}`} /><span>Database {dashboard.services.database}</span></div></section>
-          <section className="metric-grid">{metricCards.map(([label, key, Icon, detail]) => <MetricCard key={key} label={label} value={dashboard.metrics[key]} detail={detail} Icon={Icon} />)}</section>
-          <section className="health-strip"><div><HeartPulse size={19} strokeWidth={1.65} /><div><span>Infrastructure health</span><strong>{dashboard.services.monitoring === "not_configured" ? "Monitoring not configured" : "Collecting telemetry"}</strong></div></div><div><Radar size={19} strokeWidth={1.65} /><div><span>AI failure predictions</span><strong>{dashboard.metrics.failure_predictions} open predictions</strong></div></div><div><ScanSearch size={19} strokeWidth={1.65} /><div><span>Security vulnerabilities</span><strong>{dashboard.metrics.security_vulnerabilities} detected</strong></div></div><div><CircleAlert size={19} strokeWidth={1.65} /><div><span>Active incidents</span><strong>{dashboard.metrics.active_incidents} active</strong></div></div></section>
-          {cpuData.length ? <LiveChart title="CPU utilization" data={cpuData} /> : <EmptyChart title="CPU utilization" source="Prometheus integration not configured" />}
-          <section className="analytics-grid"><EmptyChart title="Memory utilization" source="Prometheus integration not configured" /><EmptyChart title="Network traffic" source="Prometheus integration not configured" /><EmptyChart title="Deployment frequency" source="No pipeline runs recorded" /><EmptyChart title="Deployment success rate" source="No pipeline runs recorded" /><EmptyChart title="Application response time" source="Application telemetry not configured" /><EmptyChart title="Incident history" source="No incidents recorded" /></section>
-          <section className="two-column"><section className="panel activity-panel"><div className="panel-heading"><div><h2>Recent activity</h2><p>Platform events from connected modules</p></div></div><div className="empty-activity"><GitBranch size={22} strokeWidth={1.25} /><strong>No activity yet</strong><p>Register a project and connect a repository to start recording events.</p></div></section><section className="panel activity-panel"><div className="panel-heading"><div><h2>Deployment readiness</h2><p>Current delivery posture</p></div></div><div className="empty-activity"><PlayCircle size={22} strokeWidth={1.25} /><strong>No application connected</strong><p>Connect a repository in the Projects module to track pipelines and deployments here.</p></div></section></section>
-        </>}
-      </div>}
-    </main>
-  </div>;
+  const loadProjects = useCallback(async (offset = pageOffset) => {
+    setProjectError(null);
+    try {
+      const data = await apiRequest<PaginatedProjects>(`/api/projects?limit=${pageLimit}&offset=${offset}`);
+      setProjects(data.items);
+      setTotalProjects(data.total);
+    } catch (e) {
+      setProjectError(e instanceof Error ? e.message : "Could not load projects for this IntelliDeploy account.");
+    }
+  }, [pageOffset]);
+
+  const loadDashboard = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      const data = await apiRequest<DashboardOverview>("/api/dashboard/overview");
+      setDashboard(data);
+    } catch {
+      setError("Dashboard data is unavailable. Confirm that the API is running, then retry.");
+    } finally {
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const account = await apiRequest<User>("/api/auth/me");
+        if (cancelled) return;
+        setCsrfToken(account.csrf_token);
+        setUser(account);
+        setCheckingSession(false);
+        try {
+        const [overviewResult, projectResult] = await Promise.allSettled([
+          apiRequest<DashboardOverview>("/api/dashboard/overview"),
+          apiRequest<PaginatedProjects>(`/api/projects?limit=${pageLimit}&offset=0`),
+        ]);
+        if (!cancelled && overviewResult.status === "fulfilled") setDashboard(overviewResult.value);
+        if (!cancelled && projectResult.status === "fulfilled") {
+          setProjects(projectResult.value.items);
+          setTotalProjects(projectResult.value.total);
+        } else if (!cancelled && projectResult.status === "rejected") {
+          setProjectError(projectResult.reason instanceof Error ? projectResult.reason.message : "Could not load projects.");
+        }
+        if (!cancelled && overviewResult.status === "rejected") setError("Dashboard data is unavailable. Confirm that the API is running, then retry.");
+        } catch {
+          if (!cancelled) setError("You are signed in, but workspace data could not be loaded. Check the API and retry.");
+        }
+      } catch {
+        // Not signed in yet
+      } finally {
+        if (!cancelled) setCheckingSession(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const submitAuth = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthError("");
+    setError(null);
+    setSubmittingAuth(true);
+    const form = new FormData(event.currentTarget);
+    try {
+      const account = await apiRequest<User>(`/api/auth/${authMode === "login" ? "login" : "register"}`, {
+        method: "POST",
+        body: JSON.stringify({
+          email: form.get("email"),
+          password: form.get("password"),
+        }),
+      });
+      setCsrfToken(account.csrf_token);
+      setUser(account);
+      setCheckingSession(false);
+      try {
+        await Promise.all([loadDashboard(), loadProjects(0)]);
+      } catch {
+        setError("You are signed in, but dashboard data could not be loaded. Check the API and retry.");
+      }
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Sign-in failed");
+    } finally {
+      setSubmittingAuth(false);
+    }
+  };
+
+  const enterDemo = async () => {
+    setAuthError("");
+    setError(null);
+    setSubmittingAuth(true);
+    try {
+      const account = await apiRequest<User>("/api/auth/demo", { method: "POST" });
+      setCsrfToken(account.csrf_token);
+      setUser(account);
+      setCheckingSession(false);
+      try {
+        await Promise.all([loadDashboard(), loadProjects(0)]);
+      } catch {
+        setError("The demo session is active, but dashboard data could not be loaded. Check that the API is running.");
+      }
+    } catch (e) {
+      setAuthError(e instanceof Error ? e.message : "Could not open the demo workspace");
+    } finally {
+      setSubmittingAuth(false);
+    }
+  };
+
+  const signOut = async () => {
+    try {
+      await apiRequest<void>("/api/auth/logout", { method: "POST" });
+    } finally {
+      setUser(null);
+      setDashboard(null);
+      setProjects([]);
+      setTotalProjects(0);
+      setProjectError(null);
+      setPageOffset(0);
+      setActive("Overview");
+    }
+  };
+
+  const chooseSection = (name: string) => {
+    setActive(name);
+    setMobileOpen(false);
+  };
+
+  if (checkingSession) {
+    return <main className="auth-screen"><p className="auth-copy" role="status">Checking your session…</p></main>;
+  }
+
+  if (!user) {
+    return (
+      <main className="auth-screen">
+        <form className="auth-card" onSubmit={submitAuth}>
+          <div className="brand-mark">ID</div>
+          <p className="section-kicker">IntelliDeploy</p>
+          <h1>{authMode === "login" ? "Sign in" : "Create your account"}</h1>
+          <p className="auth-copy">Use your local account to access projects and operations.</p>
+          <div className="auth-integrations" aria-label="Available integrations">
+            <a className="auth-provider" href={`${getApiBaseUrl()}/api/auth/github`}>
+              <GitBranch size={17} /> Continue with GitHub <span>{githubSignInConfigured ? "GitHub" : "Setup required"}</span>
+            </a>
+            <p>Docker connects to your workspace after sign-in; it is not a sign-in provider.</p>
+          </div>
+          {process.env.NODE_ENV === "development" && (
+            <div className="demo-access">
+              <button className="refresh-button auth-submit" type="button" onClick={() => void enterDemo()} disabled={submittingAuth}>
+                {submittingAuth ? "Opening workspace…" : "Open demo workspace"}
+              </button>
+              <small>Local development demo account: demo@intellideploy.local</small>
+            </div>
+          )}
+          <label>
+            Email
+            <input name="email" type="email" autoComplete="email" required />
+          </label>
+          <label>
+            Password
+            <input
+              name="password"
+              type="password"
+              minLength={12}
+              autoComplete={authMode === "login" ? "current-password" : "new-password"}
+              required
+            />
+            <small>Use at least 12 characters.</small>
+          </label>
+          {authError && <p className="form-error">{authError}</p>}
+          <button className="refresh-button auth-submit" type="submit" disabled={submittingAuth}>
+            {submittingAuth ? "Signing in…" : authMode === "login" ? "Sign in" : "Create account"}
+          </button>
+          <button
+            type="button"
+            className="text-button"
+            onClick={() => {
+              setAuthMode(authMode === "login" ? "register" : "login");
+              setAuthError("");
+            }}
+          >
+            {authMode === "login" ? "Create an account" : "Back to sign in"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  return (
+    <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
+      <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
+        <div className="brand-row">
+          <div className="brand-mark">ID</div>
+          <span className="brand-name">IntelliDeploy</span>
+          <button
+            className="icon-button collapse-button"
+            onClick={() => setCollapsed(!collapsed)}
+            aria-label="Collapse sidebar"
+          >
+            {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
+          </button>
+        </div>
+        <nav className="nav-list">
+          {navigation.map((group) => (
+            <div className="nav-group" key={group.title}>
+              <p className="nav-group-title">{group.title}</p>
+              {group.items.map(([name, Icon]) => (
+                <button
+                  key={name}
+                  className={`nav-item ${active === name ? "active" : ""}`}
+                  onClick={() => chooseSection(name)}
+                  title={name}
+                  aria-current={active === name ? "page" : undefined}
+                >
+                  <Icon size={18} strokeWidth={1.7} />
+                  <span>{name}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <div className="sidebar-bottom">
+          <button
+            className={`nav-item ${active === "Settings" ? "active" : ""}`}
+            onClick={() => chooseSection("Settings")}
+            title="Settings"
+          >
+            <CloudCog size={18} strokeWidth={1.7} />
+            <span>Settings</span>
+          </button>
+          <div className="environment-card">
+            <span className="status-pip good" />
+            <div>
+              <strong>Local environment</strong>
+              <small>Development control plane</small>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {mobileOpen && (
+        <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />
+      )}
+
+      <main className="workspace">
+        <header className="workspace-header">
+          <div className="title-group">
+            <button className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+              <Menu size={20} />
+            </button>
+            <div>
+              <p className="section-kicker">Control plane</p>
+              <h1>{active}</h1>
+              <p className="header-context">{active === "Overview" ? "Your delivery and service health at a glance" : active === "Settings" ? "Account, integrations, and workspace configuration" : "Manage and review your deployment operations"}</p>
+            </div>
+          </div>
+          <div className="header-actions">
+            <span className="account-email">{user.email}</span>
+            <button className="refresh-button" onClick={() => void signOut()}>
+              Sign out
+            </button>
+            <button className="icon-button" aria-label="Notifications" onClick={() => chooseSection("Incident Management")}>
+              <Bell size={18} strokeWidth={1.7} />
+            </button>
+            <button className="refresh-button" onClick={() => void loadDashboard()} disabled={refreshing}>
+              <RefreshCw size={15} className={refreshing ? "spin" : ""} />
+              {refreshing ? "Refreshing" : "Refresh"}
+            </button>
+          </div>
+        </header>
+
+        {active === "Overview" ? (
+          <OverviewSection
+            dashboard={dashboard}
+            error={error}
+            onRetry={() => void loadDashboard()}
+            onNavigate={chooseSection}
+          />
+        ) : active === "Projects" ? (
+          <ProjectsSection
+            projects={projects}
+            error={projectError}
+            totalProjects={totalProjects}
+            pageOffset={pageOffset}
+            pageLimit={pageLimit}
+            onChangePage={(offset) => {
+              setPageOffset(offset);
+              void loadProjects(offset);
+            }}
+            onRefreshProjects={() => loadProjects(pageOffset)}
+            onRefreshDashboard={loadDashboard}
+          />
+        ) : (
+          <OperationsSection
+            section={active}
+            projects={projects}
+            user={user}
+            onRefreshDashboard={loadDashboard}
+          />
+        )}
+      </main>
+    </div>
+  );
 }
