@@ -1,8 +1,51 @@
 from __future__ import annotations
 
+import httpx
 import pytest
 
+from app.core.config import get_settings
 from tests.conftest import register_and_get_csrf
+
+
+@pytest.mark.asyncio
+async def test_production_health_probe_requires_approval_and_stops_at_redirect(test_client, monkeypatch):
+    target_url = "https://status.example.com/health"
+    csrf = await register_and_get_csrf(test_client, "monitoring@example.com")
+    headers = {"X-CSRF-Token": csrf}
+    project = await test_client.post(
+        "/api/projects",
+        json={"name": "Monitored service", "health_url": target_url},
+        headers=headers,
+    )
+    assert project.status_code == 201
+    probe_path = f"/api/monitoring/probe/{project.json()['id']}"
+
+    requests = []
+    original_client = httpx.AsyncClient
+
+    def handle_probe(request):
+        requests.append(str(request.url))
+        return httpx.Response(302, headers={"Location": "https://status.example.com/elsewhere"})
+
+    def probe_client(**kwargs):
+        return original_client(transport=httpx.MockTransport(handle_probe), **kwargs)
+
+    monkeypatch.setattr("app.services.health_checks.httpx.AsyncClient", probe_client)
+    monkeypatch.setenv("APP_ENV", "production")
+    monkeypatch.setenv("HEALTH_PROBE_ALLOWED_URLS", "")
+    get_settings.cache_clear()
+
+    blocked = await test_client.post(probe_path, headers=headers)
+    assert blocked.status_code == 422
+    assert requests == []
+
+    monkeypatch.setenv("HEALTH_PROBE_ALLOWED_URLS", target_url)
+    get_settings.cache_clear()
+    redirected = await test_client.post(probe_path, headers=headers)
+    assert redirected.status_code == 200
+    assert redirected.json()["http_status"] == 302
+    assert redirected.json()["healthy"] is False
+    assert requests == [target_url]
 
 
 @pytest.mark.asyncio

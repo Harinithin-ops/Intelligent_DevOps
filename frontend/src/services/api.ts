@@ -1,4 +1,4 @@
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
 
 let memoryCsrfToken = "";
 
@@ -41,7 +41,7 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
       cache: "no-store",
     });
   } catch {
-    throw new Error(`Cannot reach the IntelliDeploy API at ${API_URL}. Start the API and check that the dashboard is using localhost.`);
+    throw new Error(`Cannot reach the IntelliDeploy API at ${API_URL || "this site's /api endpoint"}.`);
   }
 
   if (response.status === 204) {
@@ -64,6 +64,10 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
         ? String((parsed as { detail: unknown }).detail)
         : `Request failed (${response.status})`;
     throw new Error(detail);
+  }
+
+  if (parsed === null) {
+    throw new Error("The IntelliDeploy API returned an unexpected response.");
   }
 
   return parsed as T;

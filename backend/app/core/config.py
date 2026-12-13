@@ -2,7 +2,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 PLACEHOLDER_SECRETS = {
@@ -47,10 +47,18 @@ class Settings(BaseSettings):
     auth_rate_limit_window_seconds: int = Field(default=300, ge=30, le=3600, alias="AUTH_RATE_LIMIT_WINDOW_SECONDS")
     auth_lockout_seconds: int = Field(default=300, ge=30, le=86400, alias="AUTH_LOCKOUT_SECONDS")
     auto_run_migrations: bool = Field(default=True, alias="AUTO_RUN_MIGRATIONS")
+    health_probe_allowed_urls: str = Field(default="", alias="HEALTH_PROBE_ALLOWED_URLS")
     enable_docker_inspection: bool = Field(default=False, alias="ENABLE_DOCKER_INSPECTION")
     docker_api_url: str = Field(default="", alias="DOCKER_API_URL")
     llm_api_key: str = Field(default="", alias="LLM_API_KEY")
     llm_model: str = Field(default="", alias="LLM_MODEL")
+
+    @field_validator("database_url")
+    @classmethod
+    def normalize_postgres_url(cls, value: str) -> str:
+        if value.startswith(("postgres://", "postgresql://")):
+            return "postgresql+psycopg://" + value.split("://", 1)[1]
+        return value
 
     @property
     def cors_origin_list(self) -> list[str]:

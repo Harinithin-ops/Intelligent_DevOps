@@ -37,18 +37,17 @@ def configure_database(database_url: str) -> None:
     SessionLocal = async_sessionmaker(engine, expire_on_commit=False)
 
 
-def _alembic_config(database_url: str) -> Config:
+def _alembic_config() -> Config:
     backend_dir = Path(__file__).resolve().parents[2]
     cfg = Config(str(backend_dir / "alembic.ini"))
     cfg.set_main_option("script_location", str(backend_dir / "alembic"))
-    cfg.set_main_option("sqlalchemy.url", database_url)
     return cfg
 
 
-def _bootstrap_and_upgrade_sync(connection, database_url: str) -> None:
+def _bootstrap_and_upgrade_sync(connection) -> None:
     insp = inspect(connection)
     existing_tables = set(insp.get_table_names())
-    cfg = _alembic_config(database_url)
+    cfg = _alembic_config()
     cfg.attributes["connection"] = connection
 
     # If the database already has pre-Alembic Module 01-03 tables without alembic_version,
@@ -66,7 +65,9 @@ async def run_migrations(database_url: str | None = None) -> None:
     target_engine = engine if database_url is None else _make_engine(url)
     try:
         async with target_engine.begin() as conn:
-            await conn.run_sync(_bootstrap_and_upgrade_sync, url)
+            if conn.dialect.name == "postgresql":
+                await conn.execute(text("SELECT pg_advisory_xact_lock(731804521)"))
+            await conn.run_sync(_bootstrap_and_upgrade_sync)
     finally:
         if target_engine is not engine:
             await target_engine.dispose()

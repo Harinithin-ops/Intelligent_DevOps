@@ -4,9 +4,9 @@ IntelliDeploy receives GitHub repository events at:
 
 `POST /api/webhooks/github`
 
-## 1. Expose a public HTTPS endpoint for local development
+## 1. Choose a public HTTPS endpoint
 
-GitHub cannot deliver webhooks directly to `http://localhost:8000`. Use an HTTPS tunnel (for example `cloudflared tunnel --url http://localhost:8000` or `ngrok http 8000`) to obtain a public HTTPS base URL.
+Use the production domain when the application is [deployed on Vercel](VERCEL_DEPLOYMENT.md). For local development, use an HTTPS tunnel such as `cloudflared tunnel --url http://localhost:8000` or `ngrok http 8000`.
 
 ## 2. Configure the webhook in GitHub
 
@@ -14,7 +14,7 @@ In your GitHub repository: **Settings -> Webhooks -> Add webhook**
 
 - **Payload URL**: `https://<your-public-domain>/api/webhooks/github`
 - **Content type**: `application/json`
-- **Secret**: exact value of `GITHUB_WEBHOOK_SECRET` from your `.env` file
+- **Secret**: exact value of `GITHUB_WEBHOOK_SECRET` in the backend environment
 - **SSL verification**: Enable SSL verification
 - **Events**: Select **Let me select individual events**:
   - `Pushes` (`push`)

@@ -23,19 +23,24 @@ async def probe_project_health(db: AsyncSession, project: Project) -> dict:
         allow_private_in_dev=(cfg.app_env != "production"),
     )
     assert target_url is not None
+    production = cfg.app_env == "production"
+    if production:
+        allowed_urls = {url.strip() for url in cfg.health_probe_allowed_urls.split(",")}
+        if httpx.URL(target_url).scheme != "https" or target_url not in allowed_urls:
+            raise ValueError("This health URL is not approved for production probes")
 
     start = time.perf_counter()
     http_status: int | None = None
     error_detail: str | None = None
     try:
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            response = await client.get(target_url)
-            http_status = response.status_code
+        async with httpx.AsyncClient(timeout=8.0, follow_redirects=not production, trust_env=not production) as client:
+            async with client.stream("GET", target_url) as response:
+                http_status = response.status_code
     except httpx.HTTPError as exc:
         error_detail = type(exc).__name__
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-    is_error = http_status is None or http_status >= 500
+    is_error = http_status is None or http_status >= 500 or (production and 300 <= http_status < 400)
     error_rate = 100.0 if is_error else 0.0
 
     metric = InfrastructureMetric(

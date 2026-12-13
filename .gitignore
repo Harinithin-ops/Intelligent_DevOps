@@ -10,3 +10,7 @@ venv/
 .pytest_cache/
 coverage/
 dist/
+.vercel/
+
+.vercel
+.env*

@@ -17,7 +17,6 @@ logger = logging.getLogger("intellideploy")
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     settings = get_settings()
-    settings.validate_startup()
     if settings.session_secret in PLACEHOLDER_SECRETS:
         logger.warning("Using a placeholder SESSION_SECRET in %s mode. Configure a unique secret in .env.", settings.app_env)
     if settings.auto_run_migrations:
@@ -28,6 +27,7 @@ async def lifespan(_: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    settings.validate_startup()
     application = FastAPI(title="IntelliDeploy API", version="0.4.0", lifespan=lifespan)
 
     application.add_middleware(

@@ -31,10 +31,14 @@ AI-assisted DevOps automation and cloud reliability platform.
 - **Authentication & Security**: Signed HTTP-only session cookies backed by `user_sessions` (with server-side revocation on logout), CSRF token + Origin verification, sliding-window rate limiting and lockout on auth endpoints, and `audit_logs`.
 - **Projects & Repositories**: Owner-scoped CRUD (`GET` with pagination, `POST`, `PATCH`, `DELETE`), project `health_url` validation, GitHub repository `owner/repo` and HTTPS URL normalization, and conflict detection (`409`).
 - **GitHub Webhooks & Dashboard Activity**: `POST /api/webhooks/github` verifies `X-Hub-Signature-256` on raw bytes, guarantees delivery idempotency by `X-GitHub-Delivery`, maps `ping`, `push`, `pull_request`, `workflow_run`, `deployment`, `deployment_status`, and `issues` events into readable activity entries, and surfaces them in **Overview** and **Projects**. See [docs/GITHUB_WEBHOOK_SETUP.md](docs/GITHUB_WEBHOOK_SETUP.md).
-- **CI/CD Pipelines & Deployments**: Track pipelines, trigger/retry runs, record deployments (`rolling`, `blue-green`, `canary`), and roll back to the previous healthy version.
+- **CI/CD Pipelines & Deployments**: Track pipelines, queue and retry run records, and record deployments and rollbacks. Executing those actions in GitHub Actions or a cloud provider requires a runner integration.
 - **Live Monitoring & Health Probes**: Execute live HTTP health probes against explicitly configured project `health_url` endpoints, ingest telemetry metrics, and evaluate threshold alerts.
 - **AI Intelligence Engine**: Scikit-learn `IsolationForest` anomaly detection, linear-trend failure prediction, and a grounded DevOps troubleshooting assistant backed strictly by recorded platform state.
-- **Self-Healing, Security, Incidents & Cost Estimates**: Policy-governed recovery engine (cooldowns, retry limits, approval gates), Trivy JSON & config hygiene scanning, incident lifecycle tracking, and clearly labeled estimated cost analysis.
+- **Self-Healing, Security, Incidents & Cost Estimates**: Policy evaluation and recovery records (cooldowns, retry limits, approval gates), Trivy JSON import and config checks, incident tracking, and estimated costs.
+
+## Production deployment
+
+Deploy from the repository root using [Vercel Services](https://vercel.com/docs/services). The root `vercel.json` routes `/api/*` to FastAPI and serves the Next.js dashboard on the same HTTPS domain. See the [Vercel deployment guide](docs/VERCEL_DEPLOYMENT.md) for PostgreSQL, environment variables, migrations, and release checks.
 
 ## Verification
 
