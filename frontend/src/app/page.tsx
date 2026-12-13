@@ -408,6 +408,7 @@ export default function Home() {
           />
         ) : (
           <OperationsSection
+            key={active}
             section={active}
             projects={projects}
             user={user}

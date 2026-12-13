@@ -3,14 +3,16 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+import re
+import httpx
+from fastapi import APIRouter, Header, Depends, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.models.auth import AuditLog, User
 from app.models.devops import Deployment, Pipeline, PipelineRun
-from app.models.projects import Project
+from app.models.projects import Project, Repository
 from app.schemas.devops import DeploymentCreate, PipelineCreate, PipelineRunCreate
 
 router = APIRouter(tags=["pipelines-and-deployments"])
@@ -53,6 +55,7 @@ async def list_pipelines(
             {
                 "id": str(p.id),
                 "project_id": str(p.project_id),
+                "repository_id": p.repository_id,
                 "name": p.name,
                 "workflow_file": p.workflow_file,
                 "branch": p.branch,
@@ -64,6 +67,7 @@ async def list_pipelines(
         "runs": [
             {
                 "id": str(r.id),
+                "github_url": r.github_url,
                 "pipeline_id": str(r.pipeline_id),
                 "project_id": str(r.project_id),
                 "commit_sha": r.commit_sha,
@@ -89,10 +93,16 @@ async def create_pipeline(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_owned_project(UUID(payload.project_id), user=user, db=db)
+    if payload.repository_id:
+        repo = await db.get(Repository, payload.repository_id)
+        if not repo or repo.project_id != project.id:
+            raise HTTPException(404, "Repository not found")
+    filename = workflow_filename(payload.workflow_file.strip())
     pipeline = Pipeline(
+        repository_id=payload.repository_id,
         project_id=project.id,
         name=payload.name.strip(),
-        workflow_file=payload.workflow_file.strip(),
+        workflow_file=".github/workflows/" + filename,
         branch=payload.branch.strip(),
         status="idle",
     )
@@ -112,6 +122,7 @@ async def create_pipeline(
     return {
         "id": str(pipeline.id),
         "project_id": str(pipeline.project_id),
+        "repository_id": pipeline.repository_id,
         "name": pipeline.name,
         "workflow_file": pipeline.workflow_file,
         "branch": pipeline.branch,
@@ -120,73 +131,95 @@ async def create_pipeline(
     }
 
 
+def workflow_filename(path: str) -> str:
+    filename = path.removeprefix(".github/workflows/")
+    if not re.fullmatch(r"[A-Za-z0-9_. -]+[.]ya?ml", filename):
+        raise HTTPException(422, "Provide a GitHub workflow filename such as ci-cd.yml")
+    return filename
+
+
+async def dispatch(db, user, pipeline_id, authorization, branch=None, retry=False):
+    pipeline = await db.get(Pipeline, pipeline_id)
+    if not pipeline:
+        raise HTTPException(404, "Pipeline not found")
+    await get_owned_project(pipeline.project_id, user=user, db=db)
+    if not authorization.startswith("Bearer ") or not authorization[7:].strip():
+        raise HTTPException(400, "Enter a GitHub token with Actions write permission")
+
+    # Serialize dispatch and webhook processing for this repository.
+    repo = await db.scalar(select(Repository).where(
+        Repository.project_id == pipeline.project_id,
+        Repository.id == pipeline.repository_id,
+    ).with_for_update())
+    if not repo:
+        raise HTTPException(409, "Register a pipeline with a linked repository first")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo.full_name) or repo.full_name.split("/")[1] in (".", ".."):
+        raise HTTPException(422, "Invalid GitHub repository name")
+    filename = workflow_filename(pipeline.workflow_file)
+    branch = branch or pipeline.branch
+    endpoint = f"https://api.github.com/repos/{repo.full_name}/actions/workflows/{filename}/dispatches"
+    headers = {
+        "Authorization": authorization,
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2026-03-10",
+    }
+    try:
+        async with httpx.AsyncClient(timeout=15, follow_redirects=False) as client:
+            response = await client.post(endpoint, headers=headers, json={"ref": branch})
+    except httpx.HTTPError:
+        raise HTTPException(502, "Dispatch outcome unknown. Check GitHub Actions before retrying.") from None
+    if response.status_code in (401, 403):
+        raise HTTPException(403, "Check token expiry, repository access and Actions write permission")
+    if response.status_code == 404:
+        raise HTTPException(404, "Check the workflow filename and token repository access")
+    if response.status_code == 422:
+        raise HTTPException(422, "Check the branch, workflow_dispatch trigger and required workflow inputs")
+    if response.status_code != 200:
+        raise HTTPException(502, "GitHub did not confirm a run. Check Actions before retrying.")
+    try:
+        run_id = int(response.json()["workflow_run_id"])
+    except (KeyError, ValueError, TypeError):
+        raise HTTPException(502, "Missing run ID. Check Actions before retrying.") from None
+
+    run = PipelineRun(
+        pipeline_id=pipeline.id, project_id=pipeline.project_id, branch=branch,
+        github_url=f"https://github.com/{repo.full_name}/actions/runs/{run_id}",
+        trigger_source="retry" if retry else "manual", status="queued",
+        logs=f"GitHub Actions run {run_id}",
+    )
+    pipeline.status = "queued"
+    db.add(run)
+    db.add(AuditLog(user_id=user.id, action="pipeline.dispatch", resource_type="pipeline",
+                    resource_id=str(pipeline.id), detail=run.github_url))
+    await db.commit()
+    return {"id": run.id, "pipeline_id": pipeline.id, "project_id": pipeline.project_id,
+            "branch": branch, "status": run.status, "started_at": run.started_at, "github_url": run.github_url}
+
+
 @router.post("/api/pipelines/{pipeline_id}/runs", status_code=201, dependencies=[Depends(require_csrf)])
 async def trigger_pipeline_run(
     pipeline_id: UUID,
     payload: PipelineRunCreate,
+    authorization: str = Header(default=""),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    pipeline = await db.get(Pipeline, pipeline_id)
-    if pipeline is None:
-        raise HTTPException(status_code=404, detail="Pipeline not found")
-    await get_owned_project(pipeline.project_id, user=user, db=db)
-
-    now = datetime.now(timezone.utc)
-    run = PipelineRun(
-        pipeline_id=pipeline.id,
-        project_id=pipeline.project_id,
-        commit_sha=payload.commit_sha,
-        branch=payload.branch,
-        trigger_source=payload.trigger_source,
-        status="queued",
-        test_status="pending",
-        security_status="pending",
-        logs=f"[{now.isoformat()}] Pipeline run queued by {user.email}; awaiting GitHub Actions / runner execution.",
-        started_at=now,
-    )
-    pipeline.status = "queued"
-    db.add(run)
-    await db.commit()
-    await db.refresh(run)
-    return {
-        "id": str(run.id),
-        "pipeline_id": str(run.pipeline_id),
-        "project_id": str(run.project_id),
-        "branch": run.branch,
-        "status": run.status,
-        "started_at": run.started_at,
-    }
+    branch = payload.branch if "branch" in payload.model_fields_set else None
+    return await dispatch(db, user, pipeline_id, authorization, branch)
 
 
 @router.post("/api/pipelines/runs/{run_id}/retry", status_code=201, dependencies=[Depends(require_csrf)])
 async def retry_pipeline_run(
     run_id: UUID,
+    authorization: str = Header(default=""),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     prior = await db.get(PipelineRun, run_id)
-    if prior is None:
-        raise HTTPException(status_code=404, detail="Pipeline run not found")
+    if not prior:
+        raise HTTPException(404, "Pipeline run not found")
     await get_owned_project(prior.project_id, user=user, db=db)
-
-    now = datetime.now(timezone.utc)
-    retry_run = PipelineRun(
-        pipeline_id=prior.pipeline_id,
-        project_id=prior.project_id,
-        commit_sha=prior.commit_sha,
-        branch=prior.branch,
-        trigger_source="retry",
-        status="queued",
-        test_status="pending",
-        security_status="pending",
-        logs=f"[{now.isoformat()}] Retry of run {prior.id} queued by {user.email}.",
-        started_at=now,
-    )
-    db.add(retry_run)
-    await db.commit()
-    await db.refresh(retry_run)
-    return {"id": str(retry_run.id), "status": retry_run.status, "started_at": retry_run.started_at}
+    return await dispatch(db, user, prior.pipeline_id, authorization, prior.branch, retry=True)
 
 
 @router.get("/api/deployments")

@@ -88,9 +88,18 @@ export function OperationsSection({
 
   const activeProjectId = selectedProjectId || projects[0]?.id || "";
 
+  const repositories = projects.find(p => p.id === activeProjectId)?.repositories ?? [];
+  const [repoId, setRepoId] = useState("");
+  const repository = repositories.find(r => r.id === repoId) ?? repositories[0];
+  const [workflow, setWorkflow] = useState("ci-cd.yml");
+  const [branch, setBranch] = useState("");
+  const [token, setToken] = useState("");
+  const [dispatching, setDispatching] = useState(false);
+
   const fetchSectionData = useCallback(async () => {
     if (section === "CI/CD Pipelines") {
-      const res = await apiRequest<{ pipelines: Pipeline[]; runs: PipelineRun[] }>("/api/pipelines");
+      if (!activeProjectId) return;
+      const res = await apiRequest<{ pipelines: Pipeline[]; runs: PipelineRun[] }>(`/api/pipelines?project_id=${activeProjectId}`);
       setPipelines(res.pipelines);
       setRuns(res.runs);
     } else if (section === "Deployments") {
@@ -143,7 +152,7 @@ export function OperationsSection({
       setAuditLogs(logs);
       setInfraStatus(status);
     }
-  }, [section]);
+  }, [section, activeProjectId]);
 
   const loadSectionData = useCallback(async () => {
     setError("");
@@ -170,10 +179,17 @@ export function OperationsSection({
     };
   }, [fetchSectionData]);
 
+  const pending = runs.some(r => r.github_url && ["queued", "running"].includes(r.status));
+  useEffect(() => {
+    if (!pending) return;
+    const timer = window.setInterval(() => void fetchSectionData().catch(() => setError("Run refresh failed")), 10000);
+    return () => window.clearInterval(timer);
+  }, [pending, fetchSectionData]);
+
   const projectPicker = (
     <label className="inline-select">
       Project
-      <select value={activeProjectId} onChange={(e) => setSelectedProjectId(e.target.value)}>
+      <select value={activeProjectId} disabled={dispatching} onChange={(e) => { setSelectedProjectId(e.target.value); setBranch(""); setToken(""); setRuns([]); setPipelines([]); }}>
         {projects.length === 0 ? (
           <option value="">No projects registered</option>
         ) : (
@@ -196,6 +212,18 @@ export function OperationsSection({
     } catch (e) {
       setError(e instanceof Error ? e.message : "Operation failed");
     }
+  };
+
+  const dispatch = async (path: string) => {
+    setDispatching(true);
+    await runAction(async () => {
+      await apiRequest(path, {
+        method: "POST", headers: { Authorization: "Bearer " + token.trim() },
+        body: JSON.stringify({}),
+      });
+      setNotice("GitHub accepted the run. Status updates arrive via workflow_run webhooks.");
+    });
+    setDispatching(false);
   };
 
   return (
@@ -232,46 +260,51 @@ export function OperationsSection({
               void runAction(async () => {
                 await apiRequest("/api/pipelines", {
                   method: "POST",
-                  body: JSON.stringify({ project_id: activeProjectId, name: pipelineName }),
+                  body: JSON.stringify({ project_id: activeProjectId, name: pipelineName, repository_id: repository.id, workflow_file: workflow.trim(), branch: branch.trim() || repository.default_branch }),
                 });
                 setPipelineName("");
                 setNotice("Pipeline registered.");
               });
             }}
           >
+            <select aria-label="Repository" value={repository?.id ?? ""} onChange={e => {setRepoId(e.target.value); setBranch("");}}>
+              {!repository && <option value="">Link a repository in Projects first</option>}
+              {repositories.map(repo => <option key={repo.id} value={repo.id}>{repo.full_name}</option>)}
+            </select>
+            <input required aria-label="Workflow filename" value={workflow} onChange={e => setWorkflow(e.target.value)} placeholder="ci-cd.yml" />
+            <input aria-label="Branch" value={branch} onChange={e => setBranch(e.target.value)} placeholder={repository?.default_branch || "main"} />
             <input
               placeholder="Pipeline name (e.g. Build & Test)"
               value={pipelineName}
               onChange={(e) => setPipelineName(e.target.value)}
               required
             />
-            <button className="refresh-button" disabled={!activeProjectId}>
+            <button className="refresh-button" disabled={!repository}>
               Add pipeline
             </button>
           </form>
 
           <section className="panel table-panel">
+            <h3>GitHub Actions</h3>
+            <p>Use a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">fine-grained token</a> limited to your repository with Actions read and write. Sent through IntelliDeploy for dispatch only. Leaving this section clears it.</p>
+            <div className="inline-form">
+              <input aria-label="GitHub token" placeholder="GitHub token" type="password" autoComplete="off" value={token} onChange={e => setToken(e.target.value)} />
+              <button className="refresh-button" onClick={() => setToken("")}>Clear token</button>
+            </div>
             <h3>Registered pipelines ({pipelines.length})</h3>
             <div className="stack-list">
-              {pipelines.map((p) => (
+              {pipelines.filter(p => p.project_id === activeProjectId).map((p) => (
                 <div className="list-row" key={p.id}>
                   <div>
                     <strong>{p.name}</strong>
-                    <small>{p.workflow_file} · branch {p.branch}</small>
+                    <small>{repositories.find(repo => repo.id === p.repository_id)?.full_name ?? "Register again with a repository"} · {p.workflow_file} · branch {p.branch}</small>
                   </div>
                   <div className="inline-actions">
                     <span className={`status-pill ${p.status}`}>{p.status}</span>
                     <button
                       className="refresh-button"
-                      onClick={() =>
-                        void runAction(async () => {
-                          await apiRequest(`/api/pipelines/${p.id}/runs`, {
-                            method: "POST",
-                            body: JSON.stringify({ branch: p.branch, trigger_source: "manual" }),
-                          });
-                          setNotice("Pipeline run queued.");
-                        })
-                      }
+                      disabled={dispatching || !token.trim() || !p.repository_id}
+                      onClick={() => void dispatch("/api/pipelines/" + p.id + "/runs")}
                     >
                       Trigger run
                     </button>
@@ -285,24 +318,20 @@ export function OperationsSection({
           <section className="panel table-panel">
             <h3>Pipeline runs ({runs.length})</h3>
             <div className="stack-list">
-              {runs.map((r) => (
+              {runs.filter(r => r.project_id === activeProjectId).map((r) => (
                 <div className="list-row" key={r.id}>
                   <div>
                     <strong>Branch {r.branch} · {r.trigger_source}</strong>
-                    <small>Tests: {r.test_status} · Security: {r.security_status} · {r.logs ?? ""}</small>
+                    <small>{r.github_url ? <a target="_blank" rel="noreferrer" href={r.github_url}>{r.logs || "Open GitHub Actions"}</a> : r.logs}</small>
                   </div>
                   <div className="inline-actions">
                     <span className={`status-pill ${r.status}`}>{r.status}</span>
                     <button
                       className="refresh-button"
-                      onClick={() =>
-                        void runAction(async () => {
-                          await apiRequest(`/api/pipelines/runs/${r.id}/retry`, { method: "POST" });
-                          setNotice("Pipeline run retried.");
-                        })
-                      }
+                      disabled={dispatching || !token.trim() || !r.github_url}
+                      onClick={() => void dispatch("/api/pipelines/runs/" + r.id + "/retry")}
                     >
-                      Retry
+                      Run latest on {r.branch}
                     </button>
                   </div>
                 </div>

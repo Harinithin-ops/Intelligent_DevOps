@@ -37,6 +37,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=[
             "Content-Type",
+            "Authorization",
             "X-CSRF-Token",
             "X-GitHub-Event",
             "X-Hub-Signature-256",

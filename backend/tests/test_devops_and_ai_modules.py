@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import httpx
 import pytest
 
@@ -49,7 +51,7 @@ async def test_production_health_probe_requires_approval_and_stops_at_redirect(t
 
 
 @pytest.mark.asyncio
-async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(test_client):
+async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(test_client, monkeypatch):
     csrf = await register_and_get_csrf(test_client, "ops@example.com")
     headers = {"X-CSRF-Token": csrf}
 
@@ -63,13 +65,31 @@ async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(
     pid = proj["id"]
 
     # 1. Pipeline + Run + Retry
+    repo = (await test_client.post(
+        f"/api/projects/{pid}/repositories", headers=headers,
+        json={"full_name": "hari/hotel-app", "html_url": "https://github.com/hari/hotel-app"},
+    )).json()
+    original_post = httpx.AsyncClient.post
+    ids = iter([41, 42])
+
+    async def fake_post(client, url, **kwargs):
+        if str(url).startswith("https://api.github.com"):
+            assert url.endswith("/repos/hari/hotel-app/actions/workflows/ci-cd.yml/dispatches")
+            assert kwargs["json"] == {"ref": "main"}
+            assert kwargs["headers"]["Authorization"] == "Bearer test"
+            return httpx.Response(200, json={"workflow_run_id": next(ids)})
+        return await original_post(client, url, **kwargs)
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     pipe = (
         await test_client.post(
             "/api/pipelines",
-            json={"project_id": pid, "name": "Build & Scan"},
+            json={"project_id": pid, "name": "Build & Scan", "repository_id": repo["id"]},
             headers=headers,
         )
     ).json()
+    assert (await test_client.post(f"/api/pipelines/{pipe['id']}/runs", json={}, headers=headers)).status_code == 400
+    headers["Authorization"] = "Bearer test"
     run1 = (
         await test_client.post(
             f"/api/pipelines/{pipe['id']}/runs",
@@ -79,6 +99,27 @@ async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(
     ).json()
     retry = await test_client.post(f"/api/pipelines/runs/{run1['id']}/retry", headers=headers)
     assert retry.status_code == 201
+    assert run1["github_url"].endswith("/runs/41")
+    assert retry.json()["github_url"].endswith("/runs/42")
+    del headers["Authorization"]
+
+    from tests.test_webhooks_and_activity import _sign
+    for state in ("in_progress", "completed", "requested"):
+        body = json.dumps({
+            "action": state, "repository": {"full_name": "hari/hotel-app"},
+            "workflow_run": {"id": 42, "head_branch": "main", "status": state,
+                             "conclusion": "success" if state == "completed" else None},
+        }).encode()
+        result = await test_client.post("/api/webhooks/github", content=body, headers={
+            "X-GitHub-Event": "workflow_run", "X-GitHub-Delivery": state,
+            "X-Hub-Signature-256": _sign(body),
+        })
+        assert result.status_code == 200
+    listing = (await test_client.get("/api/pipelines")).json()
+    assert len(listing["runs"]) == 2
+    assert listing["runs"][0]["id"] == retry.json()["id"]
+    assert listing["runs"][0]["status"] == "success"
+    assert listing["runs"][0]["trigger_source"] == "retry"
 
     # 2. Deployments + Rollback
     d1 = (

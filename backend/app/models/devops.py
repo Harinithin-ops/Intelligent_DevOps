@@ -43,6 +43,7 @@ class Pipeline(Base):
 
 class PipelineRun(Base):
     __tablename__ = "pipeline_runs"
+    github_url: Mapped[str | None] = mapped_column(String(400), nullable=True)
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     pipeline_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("pipelines.id", ondelete="CASCADE"), index=True)

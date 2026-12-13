@@ -1,8 +1,10 @@
 from datetime import datetime
+from uuid import UUID
 from pydantic import BaseModel, Field
 
 
 class PipelineCreate(BaseModel):
+    repository_id: UUID | None = None
     project_id: str
     name: str = Field(min_length=1, max_length=120)
     workflow_file: str = Field(default=".github/workflows/ci-cd.yml", min_length=1, max_length=200)

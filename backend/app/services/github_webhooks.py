@@ -107,50 +107,45 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
         run_data = payload.get("workflow_run") or {}
         wf_name = str(run_data.get("name") or "GitHub Actions CI")[:120]
         branch = str(run_data.get("head_branch") or repo.default_branch or "main")[:100]
-        conclusion = run_data.get("conclusion")
-        wf_status = conclusion or run_data.get("status") or "queued"
-        mapped_status = (
-            "success"
-            if wf_status == "success"
-            else "failed"
-            if wf_status in {"failure", "cancelled", "timed_out"}
-            else "running"
-            if wf_status in {"in_progress", "requested"}
-            else "queued"
+        run_id = run_data.get("id")
+        if not isinstance(run_id, int):
+            return
+        await db.refresh(repo, with_for_update=True)
+        url = f"https://github.com/{repo.full_name}/actions/runs/{run_id}"
+        run = await db.scalar(select(PipelineRun).where(
+            PipelineRun.project_id == repo.project_id, PipelineRun.github_url == url
+        ))
+        path = str(run_data.get("path") or ".github/workflows/ci-cd.yml")[:200]
+        pipeline = await db.get(Pipeline, run.pipeline_id) if run else await db.scalar(
+            select(Pipeline).where(Pipeline.repository_id == repo.id,
+                                   Pipeline.workflow_file == path, Pipeline.branch == branch).limit(1)
         )
-        pipeline = (
-            await db.execute(
-                select(Pipeline).where(Pipeline.project_id == repo.project_id, Pipeline.name == wf_name)
-            )
-        ).scalar_one_or_none()
-        if pipeline is None:
-            pipeline = Pipeline(
-                project_id=repo.project_id,
-                repository_id=repo.id,
-                name=wf_name,
-                workflow_file=str(run_data.get("path") or ".github/workflows/ci-cd.yml")[:200],
-                branch=branch,
-                status=mapped_status,
-            )
+        if not pipeline:
+            pipeline = Pipeline(project_id=repo.project_id, repository_id=repo.id,
+                                name=wf_name, workflow_file=path, branch=branch, status="idle")
             db.add(pipeline)
             await db.flush()
-        else:
-            pipeline.status = mapped_status
-
-        db.add(
-            PipelineRun(
-                pipeline_id=pipeline.id,
-                project_id=repo.project_id,
-                commit_sha=event.commit_sha,
-                branch=branch,
-                trigger_source="github_webhook",
-                status=mapped_status,
-                test_status="passed" if mapped_status == "success" else ("failed" if mapped_status == "failed" else "pending"),
-                security_status="passed" if mapped_status == "success" else "pending",
-                logs=f"GitHub Actions run {run_data.get('id', event.delivery_id)}: {event.summary}",
-                finished_at=datetime.now(timezone.utc) if mapped_status in {"success", "failed"} else None,
-            )
-        )
+        conclusion = run_data.get("conclusion")
+        status = "running" if run_data.get("status") == "in_progress" else "queued"
+        if conclusion:
+            status = "success" if conclusion == "success" else "failed"
+        if run is None:
+            run = PipelineRun(pipeline_id=pipeline.id, project_id=repo.project_id,
+                              branch=branch, github_url=url, trigger_source="github_webhook")
+            db.add(run)
+        elif run.finished_at or (run.status == "running" and status == "queued"):
+            return
+        run.status = status
+        run.commit_sha = event.commit_sha
+        run.logs = f"GitHub Actions run {run_id}: {conclusion or status}"
+        if conclusion:
+            run.finished_at = datetime.now(timezone.utc)
+        await db.flush()
+        latest = await db.scalar(select(PipelineRun.id).where(
+            PipelineRun.pipeline_id == pipeline.id
+        ).order_by(PipelineRun.started_at.desc()).limit(1))
+        if latest == run.id:
+            pipeline.status = status
     elif event.event_type == "deployment_status":
         ds = payload.get("deployment_status") or {}
         dep = payload.get("deployment") or {}

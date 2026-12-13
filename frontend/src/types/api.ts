@@ -105,6 +105,7 @@ export type DashboardOverview = {
 };
 
 export type Pipeline = {
+  repository_id: string | null;
   id: string;
   project_id: string;
   name: string;
@@ -115,6 +116,7 @@ export type Pipeline = {
 };
 
 export type PipelineRun = {
+  github_url: string | null;
   id: string;
   pipeline_id: string;
   project_id: string;
