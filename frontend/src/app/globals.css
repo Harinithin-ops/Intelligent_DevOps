@@ -80,3 +80,66 @@ a:focus-visible { outline:2px solid var(--accent); outline-offset:3px; border-ra
   .panel { padding:16px; }
 }
 @media (prefers-reduced-motion:reduce) { *,*::before,*::after { scroll-behavior:auto!important; animation-duration:.01ms!important; animation-iteration-count:1!important; transition-duration:.01ms!important; } }
+
+/* Workspace navigation and summary */
+:root { --muted:#a4b2c4; --accent:#69e0be; --line:#283446; --canvas:#0a101b; }
+.app-shell { background:linear-gradient(155deg,#112338,transparent 560px),var(--canvas); }
+.sidebar { background:#0d1522; }
+.brand-row { flex-shrink:0; }
+.brand-name { font-size:17px; }
+.brand-mark { background:var(--accent); color:#10292a; border:none; font-size:13px; }
+.nav-group-title { color:#94a7bd; font-size:10px; }
+.nav-item.active { background:#163737; color:var(--accent); }
+.section-search,.quick-links,.quick-links button,.telemetry-start { display:flex; align-items:center; gap:9px; }
+.section-search { margin:16px 4px 0; padding:9px; border:1px solid var(--line); border-radius:10px; color:var(--muted); }
+.section-search input { width:0; flex:1; background:none; border:none; font-size:13px; color:var(--text); }
+.section-search kbd { font-size:10px; }
+.sidebar-collapsed .section-search,.sidebar-collapsed .brand-mark { display:none; }
+.sidebar-collapsed .collapse-button { display:grid; margin:auto; }
+.environment-card div { min-width:0; }
+.environment-card small { overflow:hidden; text-overflow:ellipsis; font-size:12px; }
+.environment-card strong { text-transform:capitalize; font-size:13px; }
+.workspace-header { min-height:70px; background:#0c1421db; }
+.workspace-header h1 { font-size:24px; }
+.dashboard-content { padding-top:24px; grid-template-columns:minmax(0,1fr); }
+.overview-intro { align-items:center; flex-wrap:wrap; gap:12px; margin:0 0 6px; }
+.quick-links { flex-wrap:wrap; }
+.quick-links button { color:#dbe9f6; font-size:13px; padding:10px 14px; background:#152335; border:1px solid #324258; border-radius:9px; cursor:pointer; }
+.quick-links button:hover { border-color:var(--accent); }
+.quick-links svg,.telemetry-start svg { color:var(--accent); }
+.service-summary { font-size:12px; }
+.panel,.metric-card,.health-strip { background:#111c2c; border-radius:15px; }
+.metric-card { --tone:#8cbfff; background:linear-gradient(135deg,#19283c,#101a29); }
+.metric-card:nth-child(2) { --tone:#b6a2ff; }
+.metric-card:nth-child(3) { --tone:#69e0be; }
+.metric-card:nth-child(4) { --tone:#ffa598; }
+.metric-label { color:#cfdaea; font-size:14px; }
+.metric-label svg { color:var(--tone); width:32px; height:32px; padding:6px; border-radius:9px; background:color-mix(in srgb,var(--tone) 12%,transparent); }
+.metric-card strong { margin:10px 0 4px; font:600 34px/1.2 system-ui; }
+.metric-card small,.health-strip span { color:var(--muted); font-size:12px; }
+.telemetry-start { gap:16px; flex-wrap:wrap; }
+.telemetry-start h2 { margin:0; font-size:16px; }
+.telemetry-start p { margin:5px 0 0; font-size:13px; color:var(--muted); }
+.telemetry-start button,.auth-submit { background:var(--accent); color:#0c2924; }
+.telemetry-start button:hover,.auth-submit:hover { background:#9bf3d8; }
+.telemetry-start button { margin-left:auto; }
+.analytics-grid .chart-panel:only-child { grid-column:1/-1; }
+button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (max-width:760px) {
+  .sidebar:not(.mobile-open) { visibility:hidden; }
+  .sidebar .menu-button { margin-left:auto; }
+  .workspace-header { align-items:center; padding-inline:12px; }
+  .workspace-header h1 { font-size:18px; }
+  .title-group { gap:5px; }
+  .header-actions button span { display:none; }
+  .metric-grid,.health-strip { grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+  .metric-card,.health-strip > div { min-height:0; padding:12px; }
+  .metric-label { font-size:12px; }
+  .metric-card strong { font-size:28px; }
+  .metric-card small,.health-strip svg { display:none; }
+  .quick-links { gap:5px; }
+  .quick-links button { padding:11px 7px; gap:4px; font-size:12px; }
+  .telemetry-start button { margin:0; }
+  .panel-heading { flex-wrap:wrap; }
+  .panel { overflow-wrap:anywhere; min-width:0; }
+}

@@ -18,6 +18,8 @@ import {
   PlayCircle,
   RefreshCw,
   ScanSearch,
+  Search,
+  X,
   ServerCog,
 } from "lucide-react";
 
@@ -40,8 +42,30 @@ export default function Home() {
   const [active, setActive] = useState("Overview");
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [filter, setFilter] = useState("");
+  const groups = navigation.map(group => ({
+    title: group.title,
+    items: group.items.filter(([name]) => name.toLowerCase().includes(filter.trim().toLowerCase())),
+  })).filter(group => group.items.length);
+
+  useEffect(() => {
+    function shortcuts(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        setFilter("");
+      }
+      if (user && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setCollapsed(false);
+        setMobileOpen(window.matchMedia("(max-width: 760px)").matches);
+        requestAnimationFrame(() => document.getElementById("section-search")?.focus());
+      }
+    }
+    window.addEventListener("keydown", shortcuts);
+    return () => window.removeEventListener("keydown", shortcuts);
+  }, [user]);
+  const [refreshing, setRefreshing] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -188,18 +212,24 @@ export default function Home() {
   const signOut = async () => {
     try {
       await apiRequest<void>("/api/auth/logout", { method: "POST" });
-    } finally {
-      setUser(null);
-      setDashboard(null);
-      setProjects([]);
-      setTotalProjects(0);
-      setProjectError(null);
-      setPageOffset(0);
-      setActive("Overview");
+    } catch {
+      window.alert("Sign out failed. Please check your connection and try again.");
+      return;
     }
+    setUser(null);
+    setDashboard(null);
+    setProjects([]);
+    setTotalProjects(0);
+    setProjectError(null);
+    setPageOffset(0);
+    setActive("Overview");
+    setFilter("");
+    setMobileOpen(false);
   };
 
   const chooseSection = (name: string) => {
+    setFilter("");
+    window.scrollTo(0, 0);
     setActive(name);
     setMobileOpen(false);
   };
@@ -215,13 +245,13 @@ export default function Home() {
           <div className="brand-mark">ID</div>
           <p className="section-kicker">IntelliDeploy</p>
           <h1>{authMode === "login" ? "Sign in" : "Create your account"}</h1>
-          <p className="auth-copy">Use your local account to access projects and operations.</p>
+          {githubSignInConfigured && (
           <div className="auth-integrations" aria-label="Available integrations">
             <a className="auth-provider" href={`${getApiBaseUrl()}/api/auth/github`}>
-              <GitBranch size={17} /> Continue with GitHub <span>{githubSignInConfigured ? "GitHub" : "Setup required"}</span>
+              <GitBranch size={17} /> Continue with GitHub
             </a>
-            <p>Docker connects to your workspace after sign-in; it is not a sign-in provider.</p>
           </div>
+          )}
           {process.env.NODE_ENV === "development" && (
             <div className="demo-access">
               <button className="refresh-button auth-submit" type="button" onClick={() => void enterDemo()} disabled={submittingAuth}>
@@ -265,21 +295,32 @@ export default function Home() {
   }
 
   return (
-    <div className={`app-shell ${collapsed ? "sidebar-collapsed" : ""}`}>
+    <div className={`app-shell ${collapsed && !mobileOpen ? "sidebar-collapsed" : ""}`}>
       <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
         <div className="brand-row">
           <div className="brand-mark">ID</div>
           <span className="brand-name">IntelliDeploy</span>
           <button
             className="icon-button collapse-button"
-            onClick={() => setCollapsed(!collapsed)}
-            aria-label="Collapse sidebar"
+            onClick={() => { setFilter(""); setCollapsed(!collapsed); }}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           >
             {collapsed ? <ChevronRight size={18} /> : <ChevronLeft size={18} />}
           </button>
+          <button className="icon-button menu-button" aria-label="Close menu" onClick={() => setMobileOpen(false)}><X size={18} /></button>
         </div>
+        <label className="section-search">
+          <Search size={16} />
+          <input id="section-search" type="search" placeholder="Find a section" aria-label="Find a section"
+            value={filter} onChange={event => setFilter(event.target.value)}
+            onKeyDown={event => {
+              if (event.key === "Enter" && groups.length) chooseSection(groups[0].items[0][0]);
+            }} />
+          {!filter && <kbd>Ctrl K</kbd>}
+        </label>
         <nav className="nav-list">
-          {navigation.map((group) => (
+          {!groups.length && <p role="status">No matching sections</p>}
+          {groups.map((group) => (
             <div className="nav-group" key={group.title}>
               <p className="nav-group-title">{group.title}</p>
               {group.items.map(([name, Icon]) => (
@@ -307,10 +348,10 @@ export default function Home() {
             <span>Settings</span>
           </button>
           <div className="environment-card">
-            <span className="status-pip good" />
+            <span className={`status-pip ${!error && dashboard?.services.database === "ok" ? "good" : ""}`} />
             <div>
-              <strong>Local environment</strong>
-              <small>Development control plane</small>
+              <strong>{dashboard?.environment ?? "Workspace"}</strong>
+              <small>{user.email}</small>
             </div>
           </div>
         </div>
@@ -327,23 +368,20 @@ export default function Home() {
               <Menu size={20} />
             </button>
             <div>
-              <p className="section-kicker">Control plane</p>
               <h1>{active}</h1>
-              <p className="header-context">{active === "Overview" ? "Your delivery and service health at a glance" : active === "Settings" ? "Account, integrations, and workspace configuration" : "Manage and review your deployment operations"}</p>
             </div>
           </div>
           <div className="header-actions">
-            <span className="account-email">{user.email}</span>
             <button className="refresh-button" onClick={() => void signOut()}>
               Sign out
             </button>
             <button className="icon-button" aria-label="Notifications" onClick={() => chooseSection("Incident Management")}>
               <Bell size={18} strokeWidth={1.7} />
             </button>
-            <button className="refresh-button" onClick={() => void loadDashboard()} disabled={refreshing}>
+            {active === "Overview" && <button className="refresh-button" aria-label="Refresh overview" onClick={() => void loadDashboard()} disabled={refreshing}>
               <RefreshCw size={15} className={refreshing ? "spin" : ""} />
-              {refreshing ? "Refreshing" : "Refresh"}
-            </button>
+              <span>{refreshing ? "Refreshing" : "Refresh"}</span>
+            </button>}
           </div>
         </header>
 

@@ -54,24 +54,6 @@ function MetricCard({
   );
 }
 
-function EmptyChart({ title, source }: { title: string; source: string }) {
-  return (
-    <section className="panel chart-panel">
-      <div className="panel-heading">
-        <div>
-          <h2>{title}</h2>
-          <p>{source}</p>
-        </div>
-        <span className="data-badge">No telemetry</span>
-      </div>
-      <div className="empty-chart">
-        <Activity size={22} strokeWidth={1.25} />
-        <p>Run a health probe or ingest telemetry to plot this chart.</p>
-      </div>
-    </section>
-  );
-}
-
 function LiveChart({
   title,
   subtitle,
@@ -160,12 +142,10 @@ export function OverviewSection({
         dashboard && (
           <>
             <section className="overview-intro">
-              <div>
-                <p className="section-kicker">{dashboard.environment}</p>
-                <h2>System posture at a glance.</h2>
-                <p>
-                  Counts and activity below come from recorded database events, GitHub webhooks, and health probes.
-                </p>
+              <div className="quick-links">
+                <button onClick={() => onNavigate("Projects")}><FolderGit2 size={16} /> Projects</button>
+                <button onClick={() => onNavigate("CI/CD Pipelines")}><GitBranch size={16} /> Pipelines</button>
+                <button onClick={() => onNavigate("Live Monitoring")}><Activity size={16} /> Monitoring</button>
               </div>
               <div className="service-summary">
                 <span className={`status-pip ${dashboard.services.api === "ok" ? "good" : "bad"}`} />
@@ -225,30 +205,34 @@ export function OverviewSection({
               </div>
             </section>
 
+            {cpuData.length + memData.length + netData.length + rtData.length > 0 ? (
+            <section className="analytics-grid">
             {cpuData.length ? (
               <LiveChart title="CPU utilization (%)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={cpuData} gradientId="cpu-fill" />
-            ) : (
-              <EmptyChart title="CPU utilization" source="No CPU telemetry ingested yet" />
-            )}
-
-            <section className="analytics-grid">
+            ) : null}
               {memData.length ? (
                 <LiveChart title="Memory utilization (%)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={memData} gradientId="mem-fill" color="#60a5fa" />
-              ) : (
-                <EmptyChart title="Memory utilization" source="No memory telemetry ingested yet" />
-              )}
+              ) : null}
               {netData.length ? (
                 <LiveChart title="Network traffic (KB/s)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={netData} gradientId="net-fill" color="#67c99a" />
-              ) : (
-                <EmptyChart title="Network traffic" source="No network telemetry ingested yet" />
-              )}
+              ) : null}
               {rtData.length ? (
                 <LiveChart title="Application response time (ms)" subtitle="Live HTTP probe latency" data={rtData} gradientId="rt-fill" color="#60a5fa" />
-              ) : (
-                <EmptyChart title="Application response time" source="Configure a project health URL and run a probe" />
-              )}
-              <EmptyChart title="Deployment frequency & incidents" source="See CI/CD Pipelines and Incident Management for records" />
+              ) : null}
             </section>
+
+            ) : (
+              <section className="panel telemetry-start">
+                <Activity size={24} />
+                <div>
+                  <h2>Service monitoring</h2>
+                  <p>{dashboard.metrics.projects ? "Run a health probe to see response times here." : "Add a project to start tracking service health."}</p>
+                </div>
+                <button className="refresh-button" onClick={() => onNavigate(dashboard.metrics.projects ? "Live Monitoring" : "Projects")}>
+                  {dashboard.metrics.projects ? "Open monitoring" : "Add project"}
+                </button>
+              </section>
+            )}
 
             <section className="two-column">
               <section className="panel activity-panel">

@@ -139,12 +139,10 @@ async def github_sign_in_callback(
             profile_response = await client.get("https://api.github.com/user", headers=headers)
             profile_response.raise_for_status()
             profile = profile_response.json()
-            email = profile.get("email")
-            if not email:
-                emails_response = await client.get("https://api.github.com/user/emails", headers=headers)
-                emails_response.raise_for_status()
-                verified = [row for row in emails_response.json() if row.get("verified") and row.get("primary")]
-                email = verified[0].get("email") if verified else None
+            emails_response = await client.get("https://api.github.com/user/emails", headers=headers)
+            emails_response.raise_for_status()
+            verified = [row for row in emails_response.json() if row.get("verified") and row.get("primary")]
+            email = verified[0].get("email") if verified else None
     except (httpx.HTTPError, ValueError, TypeError):
         return _frontend_redirect("github_exchange_failed")
 
