@@ -3,8 +3,11 @@ name: IntelliDeploy CI/CD
 on:
   push:
     branches: ["main", "staging"]
+
   pull_request:
     branches: ["main"]
+
+  workflow_dispatch:
 
 permissions:
   contents: read
