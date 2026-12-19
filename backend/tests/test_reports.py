@@ -1,3 +1,5 @@
+import json
+
 import httpx
 import pytest
 
@@ -42,6 +44,17 @@ async def test_reports(test_client, monkeypatch):
             return httpx.Response(200, json={"deployments": [{"uid": "dpl_a", "meta": {"private": 1}}],
                                              "pagination": {"next": 123}})
         if path.endswith("/events"):
+            if path == "/v1/observability/events":
+                body = json.loads(req.content)
+                assert body["scope"] == {"ownerId": "team_demo", "projectIds": ["prj_a"]}
+                if body["filter"] == 'deploymentId:"dpl_a"':
+                    return httpx.Response(403)
+                assert body["filter"] == 'deploymentId:"dpl_b"'
+                return httpx.Response(200, json={"events": [
+                    {"projectId": "prj_a", "deploymentId": "dpl_b", "message": "OK token=private"},
+                    {"projectId": "prj_a", "deploymentId": "dpl_a", "message": "private"},
+                    {"projectId": "prj_b", "deploymentId": "dpl_b", "message": "private"},
+                ]})
             return httpx.Response(200, json=[{"text": "token=private vercel-example"}])
         assert path == "/v1/projects/prj_a/deployments/dpl_a/runtime-logs"
         return httpx.Response(200, text='{"message":"Request completed","responseStatusCode":200}\n')
@@ -67,3 +80,7 @@ async def test_reports(test_client, monkeypatch):
     assert "redacted" in build.text and "private" not in build.text and "vercel-example" not in build.text
     runtime = await test_client.get(logs + "runtime", headers=vc)
     assert "Request completed" in runtime.text
+    assert runtime.json()["source"] == "stream"
+    recent = await test_client.get(logs.replace("dpl_a", "dpl_b") + "runtime", headers=vc)
+    assert recent.json()["source"] == "recent"
+    assert len(recent.json()["lines"]) == 1 and "private" not in recent.text

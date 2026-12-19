@@ -2,6 +2,7 @@
 import asyncio
 import json
 import re
+from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import httpx
@@ -129,6 +130,33 @@ def clean(value, token):
     return line[:1500]
 
 
+async def recent_logs(api, project, deployment, team, token):
+    """Query the bounded runtime log window used by the Vercel CLI."""
+    end = datetime.now(timezone.utc)
+
+    def utc(value):
+        return value.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+    response = await api.post(
+        "/v1/observability/events", params={"teamId": team},
+        headers={"x-vercel-observability-query-reason": "intellideploy/runtime"},
+        json={
+            "event": "vercel.log",
+            "scope": {"ownerId": team, "projectIds": [project]},
+            "timeRange": {"start": utc(end - timedelta(minutes=15)), "end": utc(end)},
+            "select": ["deploymentId", "projectId", "requestMethod", "requestPath", "level", "message"],
+            "filter": f'deploymentId:"{deployment}"', "order": "desc", "limit": 100,
+        },
+    )
+    if response.status_code in (400, 403, 404):
+        return None  # Some integrations only expose the streaming endpoint.
+    check(response)
+    rows = response.json()["events"]
+    return [clean(" ".join(str(row.get(key) or "") for key in
+                           ("timestamp", "level", "requestMethod", "requestPath", "message")), token)
+            for row in rows if row.get("deploymentId") == deployment and row.get("projectId") == project]
+
+
 @router.get("/vercel/logs")
 async def logs(kind: Literal["build", "runtime"], project: str = Query(pattern=IDENT),
                deployment: str = Query(pattern=IDENT), team: str = Query(pattern=IDENT),
@@ -143,6 +171,9 @@ async def logs(kind: Literal["build", "runtime"], project: str = Query(pattern=I
             return {"lines": lines, "more": len(rows) > offset+300}
         lines = []
         try:
+            recent = await recent_logs(api, project, deployment, team, token)
+            if recent is not None:
+                return {"lines": recent, "more": False, "source": "recent"}
             async with asyncio.timeout(8):
                 async with api.stream("GET", f"/v1/projects/{project}/deployments/{deployment}/runtime-logs",
                                       params={"teamId": team}) as stream:
@@ -158,6 +189,6 @@ async def logs(kind: Literal["build", "runtime"], project: str = Query(pattern=I
                             break
         except TimeoutError:
             pass
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError, KeyError):
             raise HTTPException(502, "Cannot read the Vercel runtime stream.") from None
-        return {"lines": lines, "more": False}
+        return {"lines": lines, "more": False, "source": "stream"}

@@ -212,14 +212,18 @@ function Deployments({ project, token }: { project: Project; token: string }) {
 function Logs({ query, token }: { query: string; token: string }) {
   const [kind, setKind] = useState("build");
   const [offset, setOffset] = useState(0);
-  const report = useReport<{lines: string[]; more: boolean}>(`vercel/logs?${query}&kind=${kind}&offset=${offset}`, token);
+  const report = useReport<{lines: string[]; more: boolean; source?: string}>(
+    `vercel/logs?${query}&kind=${kind}&offset=${offset}`, token, kind === "runtime" ? 15000 : 0);
   return <div className="log-view">
     <div className="inline-actions">
       {["build","runtime"].map(k => <button className="refresh-button" aria-pressed={kind === k} key={k}
-        onClick={() => {setKind(k); setOffset(0);}}>{k === "build" ? "Build logs" : "Live runtime · 8s sample"}</button>)}
+        onClick={() => {setKind(k); setOffset(0);}}>{k === "build" ? "Build logs" : "Live runtime"}</button>)}
       {report.refresh}
     </div>
     {report.status}
+    {kind === "runtime" && report.data && <small>
+      {report.data.source === "recent" ? "Latest 100 events from the past 15 minutes · newest first" : "Live stream · 8-second sample"} · refreshes every 15 seconds
+    </small>}
     {report.data && <pre tabIndex={0}>{report.data.lines.map(line =>
       line.replace(/^(\d{13}) /, (_, ms) => date(Number(ms)) + "  ")
     ).join("\n") || "No events returned. Refresh to check again."}</pre>}
