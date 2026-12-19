@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ExternalLink, GitBranch, RefreshCw } from "lucide-react";
+import { createContext, useContext, useEffect, useState } from "react";
+import { Check, ExternalLink, GitBranch, Plus, RefreshCw } from "lucide-react";
 import { apiRequest } from "@/services/api";
 
 type Repo = {
@@ -54,7 +54,51 @@ function useReport<T>(path: string, token: string, interval = 0) {
   };
 }
 
-export function ProjectReports({ connected }: { connected: boolean }) {
+const ProjectLinks = createContext<{
+  links: Record<string, string>;
+  refresh: () => Promise<void>;
+} | null>(null);
+
+function ConnectProject({ source, token, team }: { source: string; token: string; team?: string }) {
+  const context = useContext(ProjectLinks)!;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [created, setCreated] = useState("");
+  const name = context.links[source] || created;
+  async function connect() {
+    setBusy(true);
+    setError("");
+    try {
+      const path = "/api/reports/links/" + source + (team ? "?team=" + encodeURIComponent(team) : "");
+      const result = await apiRequest<{name: string}>(path, {
+        method: "POST", headers: token ? {Authorization: "Bearer " + token} : {},
+      });
+      setCreated(result.name);
+      await context.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Connection failed. Please retry.");
+    } finally { setBusy(false); }
+  }
+  return <div className="inline-actions project-connect">
+    {name ? <span role="status"><Check size={16}/> Connected to {name} in Projects</span> :
+      <button className="refresh-button" disabled={busy} onClick={connect}>
+        <Plus size={16}/>{busy ? "Connecting…" : "Connect to Projects"}
+      </button>}
+    {error && <small role="alert">{error}</small>}
+  </div>;
+}
+
+export function ProjectReports({ connected, onConnected }: { connected: boolean; onConnected: () => Promise<void> }) {
+  const [links, setLinks] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const controller = new AbortController();
+    apiRequest<Record<string,string>>("/api/reports/links", {signal: controller.signal})
+      .then(result => setLinks(previous => ({...result, ...previous}))).catch(() => {});
+    return () => controller.abort();
+  }, []);
+  async function refreshLinks() {
+    await Promise.all([onConnected(), apiRequest<Record<string,string>>("/api/reports/links").then(setLinks)]);
+  }
   const [settings, setSettings] = useState(empty);
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(!connected);
@@ -152,10 +196,12 @@ export function ProjectReports({ connected }: { connected: boolean }) {
       <button className="refresh-button" aria-pressed={catalog} onClick={() => showCatalog(true)}>Vercel projects</button>
       {hasGithub && <button className="refresh-button" aria-pressed={!catalog} onClick={() => showCatalog(false)}>GitHub repositories</button>}
     </div>}
+    <ProjectLinks.Provider value={{links, refresh: refreshLinks}}>
     {catalog && hasVercel ? <VercelCatalog key={revision} settings={settings}/> : hasGithub ?
       <Browser key={revision} settings={settings} connect={() => {setEditing(true); window.scrollTo(0,0);}}
         id={id} select={select} tab={tab} setTab={setTab} page={page} setPage={setPage}/> :
       !editing && <p className="panel">Connect Vercel or enter a GitHub username to start.</p>}
+    </ProjectLinks.Provider>
   </div>;
 }
 
@@ -184,6 +230,7 @@ function Browser({ settings, connect, id, select, page, setPage, tab, setTab }: 
       <p>{repo.description}</p>
       <div className="inline-actions muted-copy"><GitBranch size={15}/>{repo.default_branch} · {repo.language || "Other"} · {repo.stargazers_count} stars · {repo.forks_count} forks · {repo.open_issues_count} open issues & PRs</div>
       <p>Updated {date(repo.updated_at)}</p>
+      {tab !== "vercel" && <ConnectProject source={"github/" + repo.full_name.toLowerCase()} token={settings.gh}/>}
       <div className="inline-actions report-tabs">{(Object.keys(tabs) as Tab[]).map(k =>
         <button className="refresh-button" aria-pressed={tab === k} key={k} onClick={() => setTab(k)}>{tabs[k]}</button>)}</div>
       {tab === "vercel" ? (settings.saved || settings.vc) ? <Vercel repo={repo} settings={settings}/> :
@@ -237,6 +284,7 @@ function VercelCatalog({ settings }: { settings: Connection }) {
     {project && <section className="panel report-detail">
       <h2 className="repo-title">{project.name}</h2>
       <p>{project.framework || "Vercel"} {project.repository && <> · <a href={"https://github.com/" + project.repository} target="_blank" rel="noreferrer">{project.repository}</a></>}</p>
+      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc}/>
       <Deployments key={project.id} project={project} token={settings.vc}/>
     </section>}
   </div>;
@@ -253,6 +301,7 @@ function Vercel({ repo, settings }: { repo: Repo; settings: Connection }) {
       <label className="inline-select">Vercel project<select value={project.id} onChange={e => select(e.target.value)}>
         {projects.data?.map(p => <option value={p.id} key={p.id}>{p.name} · {p.framework || "Other"}</option>)}
       </select></label>
+      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc}/>
       <Deployments key={project.id} project={project} token={settings.vc}/>
     </>}
   </>;

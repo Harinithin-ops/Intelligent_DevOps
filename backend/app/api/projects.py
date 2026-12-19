@@ -39,6 +39,8 @@ def _serialize_repo(repo: Repository) -> RepositoryOut:
 def _serialize_project(project: Project, repos: list[Repository]) -> ProjectOut:
     return ProjectOut(
         id=str(project.id),
+        vercel_project_id=project.vercel_project_id,
+        vercel_repository=project.vercel_repository,
         name=project.name,
         description=project.description,
         health_url=project.health_url,

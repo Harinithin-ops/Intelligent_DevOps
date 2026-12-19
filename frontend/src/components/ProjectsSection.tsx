@@ -255,6 +255,7 @@ export function ProjectsSection({
                 <div className="panel-heading">
                   <div>
                     <h2>{p.name}</h2>
+                    {p.vercel_project_id && <p className="mono-sub">Vercel connected{p.vercel_repository && <> · <a href={"https://github.com/" + p.vercel_repository} target="_blank" rel="noreferrer">{p.vercel_repository}</a></>}</p>}
                     <p>{p.description || "No description"} · env: {p.environment}</p>
                     {p.health_url && <p className="mono-sub">Health URL: {p.health_url}</p>}
                   </div>

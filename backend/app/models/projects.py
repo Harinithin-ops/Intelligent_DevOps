@@ -21,6 +21,8 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(120), index=True)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     health_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    vercel_project_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    vercel_repository: Mapped[str | None] = mapped_column(String(250), nullable=True)
     environment: Mapped[str] = mapped_column(String(40), default="staging")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)

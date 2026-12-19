@@ -427,7 +427,10 @@ export default function Home() {
             onNavigate={chooseSection}
           />
         ) : active === "Project reports" ? (
-          <ProjectReports connected={!!user.github_connected}/>
+          <ProjectReports connected={!!user.github_connected} onConnected={async () => {
+            setPageOffset(0);
+            await Promise.all([loadProjects(0), loadDashboard()]);
+          }}/>
         ) : active === "Projects" ? (
           <ProjectsSection
             projects={projects}

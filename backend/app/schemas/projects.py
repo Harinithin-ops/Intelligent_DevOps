@@ -34,6 +34,8 @@ class RepositoryOut(BaseModel):
 
 class ProjectOut(BaseModel):
     id: str
+    vercel_project_id: str | None = None
+    vercel_repository: str | None = None
     name: str
     description: str | None
     health_url: str | None

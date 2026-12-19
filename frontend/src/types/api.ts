@@ -18,6 +18,8 @@ export type Repository = {
 
 export type Project = {
   id: string;
+  vercel_project_id?: string | null;
+  vercel_repository?: string | null;
   name: string;
   description: string | null;
   health_url: string | null;
