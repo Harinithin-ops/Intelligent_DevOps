@@ -28,6 +28,14 @@ class User(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)
 
 
+class VercelConnection(Base):
+    __tablename__ = "vercel_connections"
+
+    user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    encrypted_token: Mapped[str] = mapped_column(String(4096))
+    team: Mapped[str] = mapped_column(String(128), default="")
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 

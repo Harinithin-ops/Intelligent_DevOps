@@ -1,4 +1,4 @@
-"""Read-only, per-request GitHub and Vercel reports."""
+"""GitHub and Vercel reports with optional per-user Vercel credentials."""
 import asyncio
 import json
 import re
@@ -6,10 +6,13 @@ from datetime import datetime, timedelta, timezone
 from typing import Literal
 
 import httpx
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user
-from app.models.auth import User
+from app.api.deps import get_current_user, get_db, require_csrf
+from app.core.config import get_settings
+from app.models.auth import User, VercelConnection
 
 
 def private(response: Response):
@@ -101,9 +104,66 @@ async def github(owner: str, repo: str, kind: Literal["commits", "runs", "pulls"
         return result
 
 
+def connection_cipher():
+    try:
+        return Fernet(get_settings().vercel_connection_key.strip().encode())
+    except ValueError:
+        raise HTTPException(503, "Connection storage unavailable. Use a temporary token.") from None
+
+
+async def vercel_authorization(authorization: str = Header(""), user: User = Depends(get_current_user),
+                               db: AsyncSession = Depends(get_db)):
+    if authorization:
+        return authorization
+    saved = await db.get(VercelConnection, user.id)
+    if not saved:
+        raise HTTPException(400, "Connect Vercel first")
+    try:
+        payload = connection_cipher().decrypt(saved.encrypted_token.encode()).decode()
+        owner, bearer = payload.split(":", 1)
+        if owner != str(user.id):
+            raise InvalidToken()
+        return bearer
+    except (InvalidToken, ValueError):
+        raise HTTPException(409, "Reconnect Vercel to replace the unreadable token.") from None
+
+
+@router.get("/vercel/connection")
+async def connection_status(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    saved = await db.get(VercelConnection, user.id)
+    return {"saved": saved is not None, "team": saved.team if saved else ""}
+
+
+@router.put("/vercel/connection", dependencies=[Depends(require_csrf)])
+async def save_connection(team: str = Query("", pattern=r"^[\w-]{0,128}$"),
+                          authorization: str = Header(""), user: User = Depends(get_current_user),
+                          db: AsyncSession = Depends(get_db)):
+    if user.email == "demo@intellideploy.local":
+        raise HTTPException(403, "Sign in to a personal account to save credentials.")
+    cipher = connection_cipher()
+    params = {"teamId" if team.startswith("team_") else "slug": team} if team else {}
+    async with client(VC, authorization) as api:
+        result = await read(api, "/v10/projects", limit=1, **params)
+        if not isinstance(result.get("projects"), list):
+            raise HTTPException(502, "Vercel could not verify this workspace.")
+    encrypted = cipher.encrypt(f"{user.id}:{authorization}".encode()).decode()
+    await db.merge(VercelConnection(user_id=user.id, encrypted_token=encrypted, team=team))
+    await db.commit()
+    return {"saved": True, "team": team}
+
+
+@router.delete("/vercel/connection", dependencies=[Depends(require_csrf)])
+async def delete_connection(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    saved = await db.get(VercelConnection, user.id)
+    if saved:
+        await db.delete(saved)
+        await db.commit()
+    return {"saved": False, "team": ""}
+
+
 @router.get("/vercel/projects")
 async def projects(repo_id: int | None = Query(None, gt=0), team: str = Query("", pattern=r"^[\w-]*$"),
-                   authorization: str = Header("")):
+                   authorization: str = Depends(vercel_authorization)):
     params = {"teamId" if team.startswith("team_") else "slug": team} if team else {}
     if repo_id is not None:
         params["repoId"] = str(repo_id)
@@ -132,7 +192,7 @@ async def projects(repo_id: int | None = Query(None, gt=0), team: str = Query(""
 
 @router.get("/vercel/deployments")
 async def deployments(project: str = Query(pattern=IDENT), team: str = Query(pattern=IDENT),
-                      until: int | None = None, authorization: str = Header("")):
+                      until: int | None = None, authorization: str = Depends(vercel_authorization)):
     async with client(VC, authorization) as api:
         rows = await read(api, "/v7/deployments", projectId=project, teamId=team, limit=20,
                           **({"until": until} if until else {}))
@@ -178,7 +238,7 @@ async def recent_logs(api, project, deployment, team, token):
 @router.get("/vercel/logs")
 async def logs(kind: Literal["build", "runtime"], project: str = Query(pattern=IDENT),
                deployment: str = Query(pattern=IDENT), team: str = Query(pattern=IDENT),
-               offset: int = Query(0, ge=0), authorization: str = Header("")):
+               offset: int = Query(0, ge=0), authorization: str = Depends(vercel_authorization)):
     async with client(VC, authorization) as api:
         token = authorization[7:]
         if kind == "build":

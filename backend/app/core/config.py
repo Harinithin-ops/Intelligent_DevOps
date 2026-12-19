@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     )
     cors_origins: str = Field(default="http://localhost:3000", alias="CORS_ORIGINS")
     github_webhook_secret: str = Field(default="", alias="GITHUB_WEBHOOK_SECRET")
+    vercel_connection_key: str = Field(default="", alias="VERCEL_CONNECTION_KEY", repr=False)
     github_app_slug: str = Field(default="", alias="GITHUB_APP_SLUG")
     github_app_client_id: str = Field(default="", alias="GITHUB_APP_CLIENT_ID")
     github_app_client_secret: str = Field(default="", alias="GITHUB_APP_CLIENT_SECRET")

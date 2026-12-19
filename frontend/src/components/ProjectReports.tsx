@@ -13,8 +13,9 @@ type Deployment = {
   uid: string; state: string; created: number; target: string | null; url: string;
   githubCommitMessage: string | null; githubCommitRef: string | null; githubCommitSha: string | null;
 };
-type Connection = { account: string; gh: string; vc: string; team: string };
-const empty = { account: "", gh: "", vc: "", team: "" };
+type Connection = { account: string; gh: string; vc: string; team: string; saved: boolean };
+const empty = { account: "", gh: "", vc: "", team: "", saved: false };
+const connectionPath = "/api/reports/vercel/connection";
 const tabs = { runs: "Actions", commits: "Commits", pulls: "Pull requests", issues: "Issues & PRs", vercel: "Vercel" };
 type Tab = keyof typeof tabs;
 const date = (value: string | number) => new Date(value).toLocaleString();
@@ -62,6 +63,36 @@ export function ProjectReports({ connected }: { connected: boolean }) {
   const [page, setPage] = useState(1);
   const [catalog, showCatalog] = useState(false);
   const hasGithub = connected || !!settings.account || !!settings.gh;
+  const hasVercel = settings.saved || !!settings.vc;
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let active = true;
+    apiRequest<{saved: boolean; team: string}>(connectionPath).then(result => {
+      if (active && result.saved) {
+        setSettings({ ...empty, saved: true, team: result.team });
+        showCatalog(true);
+        setEditing(false);
+      }
+    }).catch(() => {
+      if (active) setError("Could not check your saved connection. Refresh to try again.");
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, []);
+  async function disconnect() {
+    if (settings.saved && !window.confirm("Remove the saved Vercel token from IntelliDeploy? The token will remain valid at Vercel.")) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (settings.saved) await apiRequest(connectionPath, {method: "DELETE"});
+      setSettings(empty); setRevision(v => v + 1); setEditing(!connected);
+      setPage(1); select(0); setTab("runs"); showCatalog(false);
+    } catch {
+      setError("Could not disconnect. Check your session and retry.");
+    } finally { setBusy(false); }
+  }
+  if (loading) return <div className="dashboard-content"><p role="status">Checking saved connections…</p></div>;
   return <div className="dashboard-content reports">
     <section className="overview-intro">
       <div><p className="section-kicker">GitHub & Vercel</p>
@@ -69,39 +100,59 @@ export function ProjectReports({ connected }: { connected: boolean }) {
         <p>Browse GitHub repositories or discover every project available to your Vercel token.</p>
       </div>
       <div className="inline-actions">
-        <button className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : settings.vc ? "Connections" : "Connect Vercel"}</button>
-        {(settings.gh || settings.vc) && <button className="refresh-button" onClick={() => {
-          setSettings(empty); setRevision(v => v + 1); setEditing(!connected);
-          setPage(1); select(0); setTab("runs"); showCatalog(false);
-        }}>Disconnect tokens</button>}
+        {settings.saved && <span className="status-pill success">Vercel saved</span>}
+        <button disabled={busy} className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : hasVercel ? "Connections" : "Connect Vercel"}</button>
+        {(settings.gh || hasVercel) && <button disabled={busy} className="refresh-button" onClick={disconnect}>Disconnect tokens</button>}
       </div>
     </section>
-    {editing && <form key={revision} className="panel connections" autoComplete="off" onSubmit={e => {
+    {error && <p className="error-banner" role="alert">{error}</p>}
+    {editing && <form key={revision} className="panel connections" autoComplete="off" onSubmit={async e => {
       e.preventDefault();
       const form = new FormData(e.currentTarget);
       const field = (key: string) => String(form.get(key) || "").trim();
+      const save = (e.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "save";
+      const token = field("vc");
+      setError("");
+      if (save) {
+        if (!token) {setError("Enter your Vercel token to save it."); return;}
+        setBusy(true);
+        try {
+          await apiRequest(connectionPath + "?team=" + encodeURIComponent(field("team")), {
+            method: "PUT", headers: { Authorization: "Bearer " + token },
+          });
+        } catch (err) {
+          setError(err instanceof Error ? err.message : "Could not save the connection.");
+          return;
+        } finally {setBusy(false);}
+      } else if (settings.saved && (token || field("team") !== settings.team)) {
+        setError("Enter the token and select Replace saved connection to update this workspace.");
+        return;
+      }
       if (settings.account !== field("account") || settings.gh !== field("gh")) {
         setPage(1);
         select(0);
       }
-      showCatalog(!!field("vc"));
-      setSettings({ account: field("account"), gh: field("gh"), vc: field("vc"), team: field("team") });
+      showCatalog(!!token || settings.saved);
+      setSettings({ account: field("account"), gh: field("gh"), vc: save ? "" : token, team: field("team"), saved: save || settings.saved });
       setRevision(v => v + 1); setEditing(false);
     }}>
       <div className="two-column">
         <label>Public GitHub username<input name="account" pattern="[a-zA-Z0-9\-]{1,39}" defaultValue={settings.account} placeholder={connected ? "Your linked GitHub account" : "Username or organization"}/></label>
         <label>GitHub token · overrides username<input name="gh" type="password" defaultValue={settings.gh} placeholder="Optional for public repositories"/></label>
-        <label>Vercel token<input name="vc" type="password" defaultValue={settings.vc} placeholder="Discover projects automatically"/></label>
+        <label>Vercel token<input name="vc" type="password" autoComplete="off" defaultValue={settings.vc} placeholder={settings.saved ? "Enter only to replace" : "Paste your Vercel token"}/></label>
         <label>Vercel team slug or ID<input name="team" defaultValue={settings.team} placeholder="Default workspace"/></label>
       </div>
-      <p>Use a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">GitHub token</a> with read access to metadata, contents, Actions, issues and pull requests. Scope your <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">Vercel token</a> to the relevant workspace. Tokens pass through the IntelliDeploy API and clear when you leave this section.</p>
-      <button className="refresh-button auth-submit">Discover projects</button>
+      <p>Save your <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">Vercel token</a> encrypted on the server to load projects after sign-in. Only save on a personal account. GitHub tokens stay temporary.</p>
+      <div className="inline-actions">
+        <button disabled={busy} className="refresh-button" type="submit" value="once">{settings.saved ? "Use saved connection" : "Use once"}</button>
+        <button disabled={busy} className="refresh-button" type="submit" value="save">{busy ? "Verifying…" : settings.saved ? "Replace saved connection" : "Save connection"}</button>
+      </div>
     </form>}
-    {settings.vc && <div className="inline-actions">
+    {hasVercel && <div className="inline-actions">
       <button className="refresh-button" aria-pressed={catalog} onClick={() => showCatalog(true)}>Vercel projects</button>
       {hasGithub && <button className="refresh-button" aria-pressed={!catalog} onClick={() => showCatalog(false)}>GitHub repositories</button>}
     </div>}
-    {catalog && settings.vc ? <VercelCatalog key={revision} settings={settings}/> : hasGithub ?
+    {catalog && hasVercel ? <VercelCatalog key={revision} settings={settings}/> : hasGithub ?
       <Browser key={revision} settings={settings} connect={() => {setEditing(true); window.scrollTo(0,0);}}
         id={id} select={select} tab={tab} setTab={setTab} page={page} setPage={setPage}/> :
       !editing && <p className="panel">Connect Vercel or enter a GitHub username to start.</p>}
@@ -135,7 +186,7 @@ function Browser({ settings, connect, id, select, page, setPage, tab, setTab }: 
       <p>Updated {date(repo.updated_at)}</p>
       <div className="inline-actions report-tabs">{(Object.keys(tabs) as Tab[]).map(k =>
         <button className="refresh-button" aria-pressed={tab === k} key={k} onClick={() => setTab(k)}>{tabs[k]}</button>)}</div>
-      {tab === "vercel" ? settings.vc ? <Vercel repo={repo} settings={settings}/> :
+      {tab === "vercel" ? (settings.saved || settings.vc) ? <Vercel repo={repo} settings={settings}/> :
         <button className="refresh-button" onClick={() => {select(repo.id); connect();}}>Connect Vercel to see deployments and logs</button> :
         <History key={tab} repo={repo} token={settings.gh} tab={tab}/>}
     </section>}
