@@ -144,6 +144,7 @@ export function OverviewSection({
             <section className="overview-intro">
               <div className="quick-links">
                 <button onClick={() => onNavigate("Projects")}><FolderGit2 size={16} /> Projects</button>
+                <button onClick={() => onNavigate("Project reports")}><Activity size={16} /> Reports</button>
                 <button onClick={() => onNavigate("CI/CD Pipelines")}><GitBranch size={16} /> Pipelines</button>
                 <button onClick={() => onNavigate("Live Monitoring")}><Activity size={16} /> Monitoring</button>
               </div>

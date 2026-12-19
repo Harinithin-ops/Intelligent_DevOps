@@ -26,11 +26,12 @@ import {
 import { OperationsSection } from "@/components/OperationsSections";
 import { OverviewSection } from "@/components/OverviewSection";
 import { ProjectsSection } from "@/components/ProjectsSection";
+import { ProjectReports } from "@/components/ProjectReports";
 import { apiRequest, getApiBaseUrl, setCsrfToken } from "@/services/api";
 import type { DashboardOverview, PaginatedProjects, Project, User } from "@/types/api";
 
 const navigation = [
-  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2]] },
+  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2], ["Project reports", GitBranch]] },
   { title: "Delivery", items: [["CI/CD Pipelines", GitBranch], ["Deployments", PlayCircle]] },
   { title: "Operations", items: [["Infrastructure", ServerCog], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
   { title: "Insights", items: [["AI Intelligence", Bot], ["Security Scanner", ScanSearch], ["Cost Optimization", Coins]] },
@@ -425,6 +426,8 @@ export default function Home() {
             onRetry={() => void loadDashboard()}
             onNavigate={chooseSection}
           />
+        ) : active === "Project reports" ? (
+          <ProjectReports connected={!!user.github_connected}/>
         ) : active === "Projects" ? (
           <ProjectsSection
             projects={projects}

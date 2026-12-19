@@ -1,0 +1,163 @@
+"""Read-only, per-request GitHub and Vercel reports."""
+import asyncio
+import json
+import re
+from typing import Literal
+
+import httpx
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
+
+from app.api.deps import get_current_user
+from app.models.auth import User
+
+
+def private(response: Response):
+    response.headers["Cache-Control"] = "private, no-store"
+
+
+router = APIRouter(prefix="/api/reports", dependencies=[Depends(get_current_user), Depends(private)])
+GH = "https://api.github.com"
+VC = "https://api.vercel.com"
+IDENT = r"^[a-zA-Z0-9_-]+$"
+
+
+def client(origin, auth):
+    if auth and not re.fullmatch(r"Bearer [!-~]{1,2048}", auth):
+        raise HTTPException(400, "Invalid token format")
+    if origin == VC and not auth:
+        raise HTTPException(400, "Connect Vercel first")
+    return httpx.AsyncClient(base_url=origin, headers={"Authorization": auth} if auth else {},
+                             timeout=10, follow_redirects=False)
+
+
+def check(response):
+    if response.status_code == 429 or (response.headers.get("x-ratelimit-remaining") == "0" and response.is_error):
+        raise HTTPException(429, "Provider rate limit reached. Try again later.")
+    if response.status_code in (401, 403, 404):
+        raise HTTPException(403, "Check the token, resource name and access permissions.")
+    if not response.is_success:
+        raise HTTPException(502, "Provider could not return these records.")
+
+
+async def read(api, path, **params):
+    try:
+        res = await api.get(path, params=params)
+        if res.status_code == 409 and path.endswith("/commits"):
+            return []  # GitHub returns a conflict for an empty repository.
+        check(res)
+        return res.json()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(502, "Provider unavailable. Try again shortly.") from None
+
+
+def pick(row, fields):
+    return {key: row.get(key) for key in fields.split()}
+
+
+@router.get("/repositories")
+async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$"),
+                       page: int = Query(1, ge=1), authorization: str = Header(""),
+                       user: User = Depends(get_current_user)):
+    async with client(GH, authorization) as api:
+        if authorization:
+            path = "/user/repos"
+        else:
+            if not account and user.github_user_id:
+                account = (await read(api, f"/user/{int(user.github_user_id)}"))["login"]
+            if not account:
+                raise HTTPException(400, "Enter a public GitHub username or connect a token.")
+            path = f"/users/{account}/repos"
+        data = await read(api, path, sort="updated", per_page=100, page=page)
+        return [pick(r, "id full_name description language default_branch private archived "
+                        "stargazers_count forks_count open_issues_count pushed_at updated_at") for r in data]
+
+
+@router.get("/github/{owner}/{repo}/{kind}")
+async def github(owner: str, repo: str, kind: Literal["commits", "runs", "pulls", "issues"],
+                 page: int = Query(1, ge=1), authorization: str = Header("")):
+    if not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", f"{owner}/{repo}") or repo in (".", ".."):
+        raise HTTPException(400, "Invalid repository")
+    async with client(GH, authorization) as api:
+        path = "actions/runs" if kind == "runs" else kind
+        params = {"state": "all"} if kind in ("pulls", "issues") else {}
+        rows = await read(api, f"/repos/{owner}/{repo}/{path}", page=page, per_page=20, **params)
+        if kind == "runs":
+            rows = rows["workflow_runs"]
+        result = []
+        for row in rows:
+            if kind == "commits":
+                commit = row["commit"]
+                result.append(dict(title=commit["message"].split("\n")[0], date=commit["author"]["date"],
+                                   detail=commit["author"]["name"], status=row["sha"][:7], url=row["html_url"]))
+            elif kind == "runs":
+                result.append(dict(title=row["display_title"], date=row["created_at"],
+                                   detail=f"{row['name']} · {row['head_branch']} · {row['event']}",
+                                   status=row["conclusion"] or row["status"], url=row["html_url"]))
+            else:
+                result.append(dict(title=row["title"], date=row["updated_at"], url=row["html_url"],
+                                   detail=f"#{row['number']} · {(row.get('user') or {}).get('login', 'unknown')}",
+                                   status="merged" if row.get("merged_at") else row["state"]))
+        return result
+
+
+@router.get("/vercel/projects")
+async def projects(repo_id: int = Query(gt=0), team: str = Query("", pattern=r"^[\w-]*$"),
+                   authorization: str = Header("")):
+    params = {"teamId" if team.startswith("team_") else "slug": team} if team else {}
+    async with client(VC, authorization) as api:
+        rows = await read(api, "/v10/projects", repoId=repo_id, limit=100, **params)
+        return [pick(p, "id name accountId framework") for p in rows["projects"]
+                if (p.get("link") or {}).get("type") == "github"
+                and str(p["link"].get("repoId")) == str(repo_id)]
+
+
+@router.get("/vercel/deployments")
+async def deployments(project: str = Query(pattern=IDENT), team: str = Query(pattern=IDENT),
+                      until: int | None = None, authorization: str = Header("")):
+    async with client(VC, authorization) as api:
+        rows = await read(api, "/v7/deployments", projectId=project, teamId=team, limit=20,
+                          **({"until": until} if until else {}))
+        return {"next": rows["pagination"].get("next"), "items": [
+            {**pick(d, "uid url state created target ready buildingAt"),
+             **pick(d.get("meta") or {}, "githubCommitSha githubCommitRef githubCommitMessage")}
+            for d in rows["deployments"]]}
+
+
+def clean(value, token):
+    line = re.sub(r"\x1b\[[0-9;]*m", "", str(value).replace(token, "[redacted]"))
+    line = re.sub(r"(?i)(bearer\s+|(?:password|secret|token|api_key)\s*[:=]\s*)\S+", r"\1[redacted]", line)
+    return line[:1500]
+
+
+@router.get("/vercel/logs")
+async def logs(kind: Literal["build", "runtime"], project: str = Query(pattern=IDENT),
+               deployment: str = Query(pattern=IDENT), team: str = Query(pattern=IDENT),
+               offset: int = Query(0, ge=0), authorization: str = Header("")):
+    async with client(VC, authorization) as api:
+        token = authorization[7:]
+        if kind == "build":
+            rows = await read(api, f"/v3/deployments/{deployment}/events", teamId=team,
+                              builds=1, follow=0, limit=-1, direction="forward")
+            lines = [clean(f"{r.get('created', '')} {r.get('text', '')}", token)
+                     for r in rows[offset:offset+300]]
+            return {"lines": lines, "more": len(rows) > offset+300}
+        lines = []
+        try:
+            async with asyncio.timeout(8):
+                async with api.stream("GET", f"/v1/projects/{project}/deployments/{deployment}/runtime-logs",
+                                      params={"teamId": team}) as stream:
+                    check(stream)
+                    async for line in stream.aiter_lines():
+                        if not line.strip():
+                            continue
+                        r = json.loads(line)
+                        lines.append(clean(" ".join(str(r.get(k) or "") for k in
+                                          ("timestamp", "level", "requestMethod", "requestPath",
+                                           "responseStatusCode", "message")), token))
+                        if len(lines) >= 100:
+                            break
+        except TimeoutError:
+            pass
+        except (httpx.HTTPError, ValueError):
+            raise HTTPException(502, "Cannot read the Vercel runtime stream.") from None
+        return {"lines": lines, "more": False}

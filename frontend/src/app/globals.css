@@ -254,3 +254,30 @@ button:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
 .title-group { min-width: 0; }
 .workspace-header h1 { overflow-wrap: anywhere; }
 .header-actions { flex-shrink: 0; }
+
+/* Repository reports */
+.report-layout { display: grid; grid-template-columns: minmax(220px, 28%) minmax(0,1fr); align-items: start; gap: 16px; }
+.reports .panel { min-width: 0; overflow-wrap: anywhere; }
+.connections label { display: grid; gap: 7px; font-size: 13px; }
+.reports input { min-width: 0; width: 100%; padding: 11px; border: 1px solid var(--line-bright); border-radius: 9px; background: var(--surface-quiet); color: var(--text); font-size: 14px; }
+.repo-picker input { margin-block: 14px; }
+.repo-options { display: grid; gap: 5px; max-height: 65vh; overflow-y: auto; scrollbar-width: thin; }
+.repo-options button { padding: 13px; border: 1px solid transparent; background: none; border-radius: 10px; color: var(--text); text-align: left; cursor: pointer; overflow-wrap: anywhere; transition: background .18s ease; }
+.repo-options button:hover { background: var(--surface-quiet); }
+.reports button[aria-pressed=true] { background: #342c50; border-color: #7760ad; color: #eee7ff; }
+.reports small { display: block; margin-top: 6px; color: var(--muted); font-size: 12px; }
+.repo-title { font-size: 21px; font-weight: 650; letter-spacing: -.03em; }
+.repo-title svg { display: inline-block; vertical-align: middle; }
+.report-tabs { padding-block: 15px; border-block: 1px solid var(--line); margin-block: 20px; }
+.reports .panel-heading { align-items: center; flex-wrap: wrap; gap: 8px; }
+.report-detail .list-row { font-size: 14px; line-height: 1.5; padding: 16px 0; background: none; border: none; border-bottom: 1px solid var(--line); border-radius: 0; }
+.report-detail .list-row small { margin: 0; }
+.report-detail .list-row > .inline-actions { flex-shrink: 0; }
+.report-detail .inline-select { margin-bottom: 16px; }
+.log-view { padding: 14px; background: var(--canvas); border-radius: 10px; }
+.log-view pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 400px; overflow: auto; color: #d4cee8; font: 12px/1.6 Consolas, monospace; }
+@media(max-width:1000px) {
+  .report-layout { grid-template-columns: minmax(0,1fr); }
+  .repo-options { max-height: 210px; }
+  .connections .two-column { grid-template-columns: minmax(0,1fr); }
+}
