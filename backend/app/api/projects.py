@@ -19,7 +19,7 @@ from app.schemas.projects import (
     RepositoryInput,
     RepositoryOut,
 )
-from app.services.repositories import normalize_github_repository, validate_health_url
+from app.services.repositories import lock_repository, normalize_github_repository, validate_health_url
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
 
@@ -203,9 +203,11 @@ async def add_repository(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
-    duplicate = (
-        await db.execute(select(Repository).where(func.lower(Repository.full_name) == full_name.lower()))
-    ).scalar_one_or_none()
+    await lock_repository(db, full_name)
+    duplicate = await db.scalar(select(Repository).join(Project).where(
+        func.lower(Repository.full_name) == full_name.lower(),
+        (Repository.project_id == project.id) | Project.owner_id.is_distinct_from(user.id),
+    ))
     if duplicate is not None:
         raise HTTPException(status_code=409, detail=f"Repository '{full_name}' is already registered")
 
@@ -260,5 +262,7 @@ async def delete_repository(
             detail=f"Removed '{repo.full_name}' from '{project.name}'",
         )
     )
+    if project.vercel_repository == repo.full_name:
+        project.vercel_repository = None
     await db.delete(repo)
     await db.commit()

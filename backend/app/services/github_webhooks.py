@@ -178,17 +178,16 @@ async def process_webhook_event(db: AsyncSession, event: WebhookEvent) -> Webhoo
         event.summary = meta["summary"]
         event.error_message = None
 
-        repo = None
         if event.repository:
-            repo = (
-                await db.execute(
-                    select(Repository).where(func.lower(Repository.full_name) == event.repository.lower())
-                )
-            ).scalar_one_or_none()
-        if repo is not None:
-            event.repository_id = repo.id
-            event.project_id = repo.project_id
-            await _sync_pipeline_or_deployment(db, event, repo)
+            repos = (await db.scalars(select(Repository).where(
+                func.lower(Repository.full_name) == event.repository.lower()
+            ).order_by(Repository.created_at, Repository.id))).all()
+            if repos:
+                event.repository_id = repos[0].id
+                event.project_id = repos[0].project_id
+                for repo in repos:
+                    if repo == repos[0] or event.event_type == "workflow_run":
+                        await _sync_pipeline_or_deployment(db, event, repo)
 
         event.status = meta["status"]
         event.processed_at = datetime.now(timezone.utc)

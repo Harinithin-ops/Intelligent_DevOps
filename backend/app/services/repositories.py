@@ -4,6 +4,14 @@ import ipaddress
 import re
 from urllib.parse import urlparse
 
+from sqlalchemy import text
+
+
+async def lock_repository(db, full_name: str):
+    # Serialize ownership checks even for the first attachment of this name.
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": full_name.lower()})
+
 REPO_NAME_PATTERN = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 BRANCH_PATTERN = re.compile(r"^[A-Za-z0-9_./-]{1,100}$")
 

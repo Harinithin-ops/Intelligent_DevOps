@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CircleAlert, FolderGit2, GitBranch, Pencil, RefreshCw, Trash2, Webhook } from "lucide-react";
 
 import { apiRequest, getApiBaseUrl } from "@/services/api";
@@ -36,6 +36,25 @@ export function ProjectsSection({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [events, setEvents] = useState<WebhookEvent[]>([]);
+  const checked = useRef(new Set<string>());
+  useEffect(() => {
+    const incomplete = projects.filter(p => (p.vercel_project_id || p.repositories.length === 1) && !checked.current.has(p.id) &&
+      (!p.health_url || (p.vercel_repository && !p.repositories.some(r => r.full_name === p.vercel_repository))));
+    if (!incomplete.length) return;
+    incomplete.forEach(p => checked.current.add(p.id));
+    void (async () => {
+      let changed = false;
+      for (const project of incomplete) {
+        try {
+          const result = await apiRequest<{updated: boolean}>(`/api/reports/links/repair/${project.id}`, {method: "POST"});
+          changed ||= result.updated;
+        } catch {
+          setError(`Could not sync ${project.name}. Check the provider connection in Project Reports.`);
+        }
+      }
+      if (changed) await Promise.all([onRefreshProjects(), onRefreshDashboard()]);
+    })();
+  }, [projects, onRefreshProjects, onRefreshDashboard]);
   const [confirmTarget, setConfirmTarget] = useState<
     | { kind: "project"; id: string; label: string }
     | { kind: "repo"; projectId: string; repoId: string; label: string }
@@ -255,9 +274,9 @@ export function ProjectsSection({
                 <div className="panel-heading">
                   <div>
                     <h2>{p.name}</h2>
-                    {p.vercel_project_id && <p className="mono-sub">Vercel connected{p.vercel_repository && <> · <a href={"https://github.com/" + p.vercel_repository} target="_blank" rel="noreferrer">{p.vercel_repository}</a></>}</p>}
+                    {p.vercel_project_id && <p className="mono-sub">Vercel connected</p>}
                     <p>{p.description || "No description"} · env: {p.environment}</p>
-                    {p.health_url && <p className="mono-sub">Health URL: {p.health_url}</p>}
+                    {p.health_url && <p className="mono-sub">Website · <a href={p.health_url} target="_blank" rel="noreferrer">{p.health_url}</a></p>}
                   </div>
                   <div className="inline-actions">
                     <span className="data-badge">{p.repositories.length} repositories</span>
@@ -294,7 +313,7 @@ export function ProjectsSection({
                   <div key={repo.id} className="repo-row">
                     <a href={repo.html_url} target="_blank" rel="noreferrer">
                       <GitBranch size={15} />
-                      {repo.full_name} ({repo.default_branch})
+                      {repo.html_url} · {repo.default_branch}
                     </a>
                     <button
                       type="button"
@@ -308,6 +327,8 @@ export function ProjectsSection({
                 ))}
               </div>
 
+              <details className="optional-repository">
+              <summary>{p.repositories.length ? "Add another repository" : "Add repository manually"}</summary>
               <form className="repo-form-extended" onSubmit={(e) => void addRepository(e, p.id)}>
                 <input
                   aria-label="Repository owner/name"
@@ -359,6 +380,7 @@ export function ProjectsSection({
                 />
                 <button className="refresh-button">Connect repository</button>
               </form>
+              </details>
             </article>
           ))}
         </div>

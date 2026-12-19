@@ -64,23 +64,35 @@ function ConnectProject({ source, token, team }: { source: string; token: string
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState("");
+  const [details, setDetails] = useState<{health_url?: string; github_url?: string} | null>(null);
   const name = context.links[source] || created;
   async function connect() {
     setBusy(true);
     setError("");
     try {
       const path = "/api/reports/links/" + source + (team ? "?team=" + encodeURIComponent(team) : "");
-      const result = await apiRequest<{name: string}>(path, {
+      const result = await apiRequest<{name: string; health_url?: string; github_url?: string}>(path, {
         method: "POST", headers: token ? {Authorization: "Bearer " + token} : {},
       });
       setCreated(result.name);
+      setDetails(result);
       await context.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Connection failed. Please retry.");
     } finally { setBusy(false); }
   }
   return <div className="inline-actions project-connect">
-    {name ? <span role="status"><Check size={16}/> Connected to {name} in Projects</span> :
+    {name ? <>
+      <span role="status"><Check size={16}/> Connected to {name} in Projects</span>
+      <button className="refresh-button" disabled={busy} onClick={connect}>
+        <RefreshCw size={14}/>{busy ? "Syncing…" : "Sync details"}
+      </button>
+      {details && <div className="project-details">
+        {details.github_url && <a href={details.github_url} target="_blank" rel="noreferrer">{details.github_url}</a>}
+        {details.health_url ? <a href={details.health_url} target="_blank" rel="noreferrer">{details.health_url}</a> :
+          <small>No published website found. Connect the deployment from Vercel if available.</small>}
+      </div>}
+    </> :
       <button className="refresh-button" disabled={busy} onClick={connect}>
         <Plus size={16}/>{busy ? "Connecting…" : "Connect to Projects"}
       </button>}
