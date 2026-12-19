@@ -102,14 +102,32 @@ async def github(owner: str, repo: str, kind: Literal["commits", "runs", "pulls"
 
 
 @router.get("/vercel/projects")
-async def projects(repo_id: int = Query(gt=0), team: str = Query("", pattern=r"^[\w-]*$"),
+async def projects(repo_id: int | None = Query(None, gt=0), team: str = Query("", pattern=r"^[\w-]*$"),
                    authorization: str = Header("")):
     params = {"teamId" if team.startswith("team_") else "slug": team} if team else {}
+    if repo_id is not None:
+        params["repoId"] = str(repo_id)
+    found = {}
+    cursors = set()
     async with client(VC, authorization) as api:
-        rows = await read(api, "/v10/projects", repoId=repo_id, limit=100, **params)
-        return [pick(p, "id name accountId framework") for p in rows["projects"]
-                if (p.get("link") or {}).get("type") == "github"
-                and str(p["link"].get("repoId")) == str(repo_id)]
+        while True:
+            rows = await read(api, "/v10/projects", limit=100, **params)
+            for project in rows["projects"]:
+                link = project.get("link") or {}
+                github = link.get("type") == "github"
+                if repo_id is not None and (not github or str(link.get("repoId")) != str(repo_id)):
+                    continue
+                item = pick(project, "id name accountId framework")
+                if github and link.get("org") and link.get("repo"):
+                    item["repository"] = f"{link['org']}/{link['repo']}"
+                found[project["id"]] = item
+            cursor = (rows.get("pagination") or {}).get("next")
+            if cursor is None:
+                return list(found.values())
+            if str(cursor) in cursors:
+                raise HTTPException(502, "Vercel repeated a page. Refresh the project list.")
+            cursors.add(str(cursor))
+            params["from"] = str(cursor)
 
 
 @router.get("/vercel/deployments")

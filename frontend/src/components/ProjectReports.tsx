@@ -8,7 +8,7 @@ type Repo = {
   stargazers_count: number; forks_count: number; open_issues_count: number;
 };
 type Entry = { title: string; date: string; detail: string; status: string; url: string };
-type Project = { name: string; id: string; accountId: string; framework: string | null };
+type Project = { name: string; id: string; accountId: string; framework: string | null; repository?: string };
 type Deployment = {
   uid: string; state: string; created: number; target: string | null; url: string;
   githubCommitMessage: string | null; githubCommitRef: string | null; githubCommitSha: string | null;
@@ -60,17 +60,19 @@ export function ProjectReports({ connected }: { connected: boolean }) {
   const [id, select] = useState(0);
   const [tab, setTab] = useState<Tab>("runs");
   const [page, setPage] = useState(1);
+  const [catalog, showCatalog] = useState(false);
+  const hasGithub = connected || !!settings.account || !!settings.gh;
   return <div className="dashboard-content reports">
     <section className="overview-intro">
       <div><p className="section-kicker">GitHub & Vercel</p>
         <h2>Project reports</h2>
-        <p>Choose a repository to follow its code changes, workflow results and deployments.</p>
+        <p>Browse GitHub repositories or discover every project available to your Vercel token.</p>
       </div>
       <div className="inline-actions">
-        <button className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : "Connections"}</button>
+        <button className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : settings.vc ? "Connections" : "Connect Vercel"}</button>
         {(settings.gh || settings.vc) && <button className="refresh-button" onClick={() => {
           setSettings(empty); setRevision(v => v + 1); setEditing(!connected);
-          setPage(1); select(0); setTab("runs");
+          setPage(1); select(0); setTab("runs"); showCatalog(false);
         }}>Disconnect tokens</button>}
       </div>
     </section>
@@ -82,23 +84,27 @@ export function ProjectReports({ connected }: { connected: boolean }) {
         setPage(1);
         select(0);
       }
-      if (field("vc") && !settings.vc) setTab("vercel");
+      showCatalog(!!field("vc"));
       setSettings({ account: field("account"), gh: field("gh"), vc: field("vc"), team: field("team") });
       setRevision(v => v + 1); setEditing(false);
     }}>
       <div className="two-column">
         <label>Public GitHub username<input name="account" pattern="[a-zA-Z0-9\-]{1,39}" defaultValue={settings.account} placeholder={connected ? "Your linked GitHub account" : "Username or organization"}/></label>
         <label>GitHub token · overrides username<input name="gh" type="password" defaultValue={settings.gh} placeholder="Optional for public repositories"/></label>
-        <label>Vercel token<input name="vc" type="password" defaultValue={settings.vc} placeholder="Required for deployment reports"/></label>
+        <label>Vercel token<input name="vc" type="password" defaultValue={settings.vc} placeholder="Discover projects automatically"/></label>
         <label>Vercel team slug or ID<input name="team" defaultValue={settings.team} placeholder="Default workspace"/></label>
       </div>
       <p>Use a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noreferrer">GitHub token</a> with read access to metadata, contents, Actions, issues and pull requests. Scope your <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">Vercel token</a> to the relevant workspace. Tokens pass through the IntelliDeploy API and clear when you leave this section.</p>
-      <button className="refresh-button auth-submit">Load reports</button>
+      <button className="refresh-button auth-submit">Discover projects</button>
     </form>}
-    {(connected || settings.account || settings.gh) ?
+    {settings.vc && <div className="inline-actions">
+      <button className="refresh-button" aria-pressed={catalog} onClick={() => showCatalog(true)}>Vercel projects</button>
+      {hasGithub && <button className="refresh-button" aria-pressed={!catalog} onClick={() => showCatalog(false)}>GitHub repositories</button>}
+    </div>}
+    {catalog && settings.vc ? <VercelCatalog key={revision} settings={settings}/> : hasGithub ?
       <Browser key={revision} settings={settings} connect={() => {setEditing(true); window.scrollTo(0,0);}}
         id={id} select={select} tab={tab} setTab={setTab} page={page} setPage={setPage}/> :
-      <p className="panel">Open Connections and enter a GitHub username or token to start.</p>}
+      !editing && <p className="panel">Connect Vercel or enter a GitHub username to start.</p>}
   </div>;
 }
 
@@ -157,6 +163,32 @@ function History({ repo, token, tab }: { repo: Repo; token: string; tab: Tab }) 
     </div>)}
     <Pager page={page} change={change} more={report.data?.length === 20}/>
   </>;
+}
+
+function VercelCatalog({ settings }: { settings: Connection }) {
+  const [search, setSearch] = useState("");
+  const [id, select] = useState("");
+  const list = useReport<Project[]>("vercel/projects?team=" + encodeURIComponent(settings.team), settings.vc, 60000);
+  const matches = (list.data || []).filter(p =>
+    [p.name, p.repository, p.framework].some(value => value?.toLowerCase().includes(search.trim().toLowerCase())));
+  const project = matches.find(p => p.id === id) || matches[0];
+  return <div className="report-layout">
+    <section className="panel repo-picker">
+      <div className="panel-heading"><h2>Projects {list.data && `(${list.data.length})`}</h2>{list.refresh}</div>
+      <input type="search" aria-label="Search Vercel projects" placeholder="Project, repository or framework" value={search} onChange={e => setSearch(e.target.value)}/>
+      {list.status}
+      {list.data && !matches.length && <p>{list.data.length ? "No matching projects." : "No projects found. Check your token scope or team in Connections."}</p>}
+      <div className="repo-options">{matches.map(p => <button key={p.id} aria-pressed={project.id === p.id} onClick={() => select(p.id)}>
+        <strong>{p.name}</strong><small>{p.repository || p.framework || "Vercel project"}</small>
+      </button>)}</div>
+      <small>Checks for new projects every minute.</small>
+    </section>
+    {project && <section className="panel report-detail">
+      <h2 className="repo-title">{project.name}</h2>
+      <p>{project.framework || "Vercel"} {project.repository && <> · <a href={"https://github.com/" + project.repository} target="_blank" rel="noreferrer">{project.repository}</a></>}</p>
+      <Deployments key={project.id} project={project} token={settings.vc}/>
+    </section>}
+  </div>;
 }
 
 function Vercel({ repo, settings }: { repo: Repo; settings: Connection }) {

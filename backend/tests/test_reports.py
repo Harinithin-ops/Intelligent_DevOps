@@ -35,6 +35,18 @@ async def test_reports(test_client, monkeypatch):
         assert req.url.host == "api.vercel.com"
         assert req.headers["authorization"] == vc["Authorization"]
         if path == "/v10/projects":
+            if "repoId" not in req.url.params:
+                assert req.url.params["slug"] == "demo"
+                link = {"type": "github", "org": "example", "repo": "app"}
+                if "from" not in req.url.params:
+                    return httpx.Response(200, json={"projects": [
+                        {"id": "prj_a", "link": link, "env": ["private"]},
+                        {"id": "prj_b", "link": link},
+                    ], "pagination": {"next": 123}})
+                assert req.url.params["from"] == "123"
+                return httpx.Response(200, json={"projects": [
+                    {"id": "prj_b", "link": link}, {"id": "prj_c", "link": None},
+                ], "pagination": {"next": None}})
             assert req.url.params["repoId"] == "12"
             return httpx.Response(200, json={"projects": [
                 {"id": "prj_a", "link": {"type": "github", "repoId": 12}, "env": ["private"]},
@@ -72,6 +84,10 @@ async def test_reports(test_client, monkeypatch):
     assert (await test_client.get(path)).status_code == 400
     projects = await test_client.get(path, headers=vc)
     assert len(projects.json()) == 1 and "private" not in projects.text
+    catalog = await test_client.get(root + "vercel/projects?team=demo", headers=vc)
+    assert [p["id"] for p in catalog.json()] == ["prj_a", "prj_b", "prj_c"]
+    assert catalog.json()[1]["repository"] == "example/app"
+    assert "private" not in catalog.text and "vercel-example" not in catalog.text
     query = "?project=prj_a&team=team_demo"
     history = await test_client.get(root + "vercel/deployments" + query, headers=vc)
     assert history.json()["next"] == 123 and "private" not in history.text
