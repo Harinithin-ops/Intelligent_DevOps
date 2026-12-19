@@ -59,7 +59,7 @@ function LiveChart({
   subtitle,
   data,
   gradientId,
-  color = "#67c99a",
+  color = "#c4afff",
 }: {
   title: string;
   subtitle: string;
@@ -85,14 +85,14 @@ function LiveChart({
                 <stop offset="100%" stopColor={color} stopOpacity={0} />
               </linearGradient>
             </defs>
-            <CartesianGrid stroke="#28323d" strokeDasharray="3 6" vertical={false} />
-            <XAxis dataKey="timestamp" tickLine={false} axisLine={false} tick={{ fill: "#7f8b97", fontSize: 10 }} />
-            <YAxis tickLine={false} axisLine={false} tick={{ fill: "#7f8b97", fontSize: 10 }} />
+            <CartesianGrid stroke="#37344a" strokeDasharray="3 6" vertical={false} />
+            <XAxis dataKey="timestamp" tickLine={false} axisLine={false} tick={{ fill: "#aaa5bf", fontSize: 10 }} />
+            <YAxis tickLine={false} axisLine={false} tick={{ fill: "#aaa5bf", fontSize: 10 }} />
             <Tooltip
-              contentStyle={{ background: "#141b22", border: "1px solid #2d3844", borderRadius: 10 }}
+              contentStyle={{ background: "#201e32", border: "1px solid #2d3844", borderRadius: 10 }}
               labelStyle={{ color: "#aeb8c1" }}
             />
-            <Area type="monotone" dataKey="value" stroke={color} strokeWidth={2} fill={`url(#${gradientId})`} />
+            <Area isAnimationActive={false} type="monotone" dataKey="value" stroke={color} strokeWidth={2} fill={`url(#${gradientId})`} />
           </AreaChart>
         </ResponsiveContainer>
       </div>
@@ -211,13 +211,13 @@ export function OverviewSection({
               <LiveChart title="CPU utilization (%)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={cpuData} gradientId="cpu-fill" />
             ) : null}
               {memData.length ? (
-                <LiveChart title="Memory utilization (%)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={memData} gradientId="mem-fill" color="#60a5fa" />
+                <LiveChart title="Memory utilization (%)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={memData} gradientId="mem-fill" color="#ffb591" />
               ) : null}
               {netData.length ? (
-                <LiveChart title="Network traffic (KB/s)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={netData} gradientId="net-fill" color="#67c99a" />
+                <LiveChart title="Network traffic (KB/s)" subtitle={dashboard.demo_data ? "Demo sample values (connect live host telemetry)" : "Recorded host/agent telemetry"} data={netData} gradientId="net-fill" color="#c4afff" />
               ) : null}
               {rtData.length ? (
-                <LiveChart title="Application response time (ms)" subtitle="Live HTTP probe latency" data={rtData} gradientId="rt-fill" color="#60a5fa" />
+                <LiveChart title="Application response time (ms)" subtitle="Live HTTP probe latency" data={rtData} gradientId="rt-fill" color="#ffb591" />
               ) : null}
             </section>
 

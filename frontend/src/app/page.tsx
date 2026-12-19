@@ -241,9 +241,41 @@ export default function Home() {
   if (!user) {
     return (
       <main className="auth-screen">
+        <div className="welcome">
+          <aside className="landscape" aria-hidden="true">
+            <svg viewBox="0 0 480 600" preserveAspectRatio="xMidYMid slice" fill="none">
+              <defs>
+                <linearGradient id="sky" x2="0" y2="1">
+                  <stop stopColor="#30275f"/><stop offset=".45" stopColor="#9476de"/>
+                  <stop offset=".69" stopColor="#ffac91"/><stop offset="1" stopColor="#ffdb98"/>
+                </linearGradient>
+                <pattern id="stars" width="137" height="127" patternUnits="userSpaceOnUse">
+                  <path d="M12 36h2m55 48h1m44-72h1m-11 94h2" stroke="#fff" strokeOpacity=".65" strokeLinecap="round"/>
+                </pattern>
+              </defs>
+              <path fill="url(#sky)" d="M0 0h480v600H0z"/>
+              <path fill="url(#stars)" d="M0 0h480v360H0z"/>
+              <g className="sunrise" fill="#ffe4b5">
+                <circle cx="312" cy="345" r="104" opacity=".13"/>
+                <circle cx="312" cy="345" r="86" opacity=".22"/>
+                <circle cx="312" cy="345" r="68"/>
+              </g>
+              <path fill="#936da7" d="M0 370l88-39 64 26 64-19 112 41 152-72v293H0z"/>
+              <path fill="#584688" d="M0 295l78 55 50 8 137 70 215-84v256H0z"/>
+              <path fill="#393268" d="M0 448l137-40 78 21 160-65 49-4 56-38v278H0z"/>
+              <path fill="#211f46" d="M0 379q160 38 274 109l206-72v184H0z"/>
+              <path fill="#15152e" d="M0 563Q282 490 480 398v202H0z"/>
+              <g stroke="#ffcfaa" strokeWidth="2">
+                <path d="M-5 540H96c60 0 60-76 120-76h90c60 0 60 76 120 76h65" opacity=".5"/>
+                <path className="branch-line" pathLength="1" d="M-5 540H96c60 0 60-76 120-76h90c60 0 60 76 120 76h65"/>
+                <path d="M96 540h330" opacity=".55"/>
+                <g fill="#201c40"><circle cx="96" cy="540" r="6"/><circle cx="260" cy="464" r="6"/><circle cx="426" cy="540" r="6"/></g>
+              </g>
+            </svg>
+            <p>From commit<br/>to production.</p>
+          </aside>
         <form className="auth-card" onSubmit={submitAuth}>
-          <div className="brand-mark">ID</div>
-          <p className="section-kicker">IntelliDeploy</p>
+          <div className="wordmark"><span className="brand-mark"><GitBranch size={18}/></span> IntelliDeploy</div>
           <h1>{authMode === "login" ? "Sign in" : "Create your account"}</h1>
           {githubSignInConfigured && (
           <div className="auth-integrations" aria-label="Available integrations">
@@ -290,6 +322,7 @@ export default function Home() {
             {authMode === "login" ? "Create an account" : "Back to sign in"}
           </button>
         </form>
+        </div>
       </main>
     );
   }
@@ -298,7 +331,7 @@ export default function Home() {
     <div className={`app-shell ${collapsed && !mobileOpen ? "sidebar-collapsed" : ""}`}>
       <aside className={`sidebar ${mobileOpen ? "mobile-open" : ""}`} aria-label="Primary navigation">
         <div className="brand-row">
-          <div className="brand-mark">ID</div>
+          <div className="brand-mark"><GitBranch size={18}/></div>
           <span className="brand-name">IntelliDeploy</span>
           <button
             className="icon-button collapse-button"
