@@ -13,7 +13,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.core.config import get_settings
-from app.models.auth import User, VercelConnection
+from app.services.connection_errors import CredentialRejected
+from app.models.auth import User, GithubConnection, VercelConnection, utcnow
 
 
 def private(response: Response):
@@ -38,7 +39,9 @@ def client(origin, auth):
 def check(response):
     if response.status_code == 429 or (response.headers.get("x-ratelimit-remaining") == "0" and response.is_error):
         raise HTTPException(429, "Provider rate limit reached. Try again later.")
-    if response.status_code in (401, 403, 404):
+    if response.status_code == 401:
+        raise CredentialRejected()
+    if response.status_code in (403, 404):
         raise HTTPException(403, "Check the token, resource name and access permissions.")
     if not response.is_success:
         raise HTTPException(502, "Provider could not return these records.")
@@ -78,9 +81,26 @@ def pick(row, fields):
     return {key: row.get(key) for key in fields.split()}
 
 
+async def github_authorization(authorization: str = Header(""), user: User = Depends(get_current_user),
+                               db: AsyncSession = Depends(get_db)):
+    if authorization:
+        return authorization
+    saved = await db.get(GithubConnection, user.id)
+    if not saved:
+        return ""
+    try:
+        payload = connection_cipher().decrypt(saved.encrypted_token.encode()).decode()
+        prefix = f"github:{user.id}:"
+        if not payload.startswith(prefix):
+            raise InvalidToken()
+        return payload[len(prefix):]
+    except (InvalidToken, ValueError):
+        raise HTTPException(409, "Reconnect GitHub to replace the unreadable token.") from None
+
+
 @router.get("/repositories")
 async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$"),
-                       page: int = Query(1, ge=1), authorization: str = Header(""),
+                       page: int = Query(1, ge=1), authorization: str = Depends(github_authorization),
                        user: User = Depends(get_current_user)):
     async with client(GH, authorization) as api:
         if authorization:
@@ -98,7 +118,7 @@ async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$")
 
 @router.get("/github/{owner}/{repo}/{kind}")
 async def github(owner: str, repo: str, kind: Literal["commits", "runs", "pulls", "issues"],
-                 page: int = Query(1, ge=1), authorization: str = Header("")):
+                 page: int = Query(1, ge=1), authorization: str = Depends(github_authorization)):
     if not re.fullmatch(r"[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+", f"{owner}/{repo}") or repo in (".", ".."):
         raise HTTPException(400, "Invalid repository")
     async with client(GH, authorization) as api:
@@ -167,7 +187,8 @@ async def save_connection(team: str = Query("", pattern=r"^[\w-]{0,128}$"),
         if not isinstance(result.get("projects"), list):
             raise HTTPException(502, "Vercel could not verify this workspace.")
     encrypted = cipher.encrypt(f"{user.id}:{authorization}".encode()).decode()
-    await db.merge(VercelConnection(user_id=user.id, encrypted_token=encrypted, team=team))
+    await db.merge(VercelConnection(user_id=user.id, encrypted_token=encrypted, team=team,
+                                     synced_at=utcnow(), last_error=None, credential_expired=False))
     await db.commit()
     return {"saved": True, "team": team}
 

@@ -169,7 +169,7 @@ export function ProjectsSection({
     try {
       await apiRequest(`/api/projects/${projectId}/repositories`, {
         method: "POST",
-        headers: {Authorization: "Bearer " + token},
+        headers: token ? {Authorization: "Bearer " + token} : {},
         body: JSON.stringify({
           full_name: values.full_name,
           html_url: values.html_url,
@@ -341,7 +341,7 @@ export function ProjectsSection({
               <details className="optional-repository">
               <summary>{p.repositories.length ? "Add another repository" : "Add repository manually"}</summary>
               <form className="repo-form-extended" onSubmit={(e) => void addRepository(e, p.id)}>
-                <input name="githubToken" type="password" autoComplete="off" aria-label="GitHub token" placeholder="GitHub token to verify access" required />
+                <input name="githubToken" type="password" autoComplete="off" aria-label="GitHub token" placeholder="GitHub token if not already connected" />
                 <input
                   aria-label="Repository owner/name"
                   placeholder="owner/repository"

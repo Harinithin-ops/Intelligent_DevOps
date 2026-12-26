@@ -10,6 +10,7 @@ class ProjectCreate(BaseModel):
 
 
 class ProjectUpdate(BaseModel):
+    docker_image: str | None = Field(None, max_length=350, pattern=r"^[A-Za-z0-9_./:@-]*$")
     name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
     health_url: str | None = Field(default=None, max_length=500)
@@ -34,6 +35,7 @@ class RepositoryOut(BaseModel):
 
 
 class ProjectOut(BaseModel):
+    docker_image: str | None = None
     id: str
     vercel_project_id: str | None = None
     vercel_repository: str | None = None

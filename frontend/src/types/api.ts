@@ -19,6 +19,7 @@ export type Repository = {
 
 export type Project = {
   id: string;
+  docker_image?: string | null;
   vercel_project_id?: string | null;
   vercel_repository?: string | null;
   name: string;

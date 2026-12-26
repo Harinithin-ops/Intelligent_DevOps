@@ -140,7 +140,7 @@ function DockerSignIn({
         </p>
         <p>
           {publicOnly
-            ? "Public import needs no token and covers the first 100 repositories."
+            ? "Public import reads the accessible repositories in this namespace."
             : "IntelliDeploy verifies the token with Docker Hub and saves it encrypted for this account."}
         </p>
         {!publicOnly && (

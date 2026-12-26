@@ -21,6 +21,7 @@ class Project(Base):
     name: Mapped[str] = mapped_column(String(120), index=True)
     description: Mapped[str | None] = mapped_column(String(500), nullable=True)
     health_url: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    docker_image: Mapped[str | None] = mapped_column(String(350))
     vercel_project_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
     vercel_repository: Mapped[str | None] = mapped_column(String(250), nullable=True)
     environment: Mapped[str] = mapped_column(String(40), default="staging")

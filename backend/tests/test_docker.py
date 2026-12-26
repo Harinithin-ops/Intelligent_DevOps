@@ -63,6 +63,9 @@ async def test_hub_import_sync_tags_and_isolation(test_client, monkeypatch):
     assert (await test_client.post(ROOT + "/hub/sync")).status_code == 403
     same = await test_client.post(ROOT + "/hub/sync", headers=headers)
     assert len(same.json()["changes"]) == 1
+    health = await test_client.post("/api/connections/hub/test", headers=headers)
+    assert health.json()["status"] == "connected" and health.json()["synced_at"]
+    assert token not in health.text
     pulls = 9
     changed = await test_client.post(ROOT + "/hub/sync", headers=headers)
     assert changed.json()["changes"][0]["updated"] == 2
@@ -135,7 +138,10 @@ async def test_anonymous_inventory_stops_before_restricted_page(test_client, mon
     original = httpx.AsyncClient
 
     def first_only(req):
-        assert req.url.params["page"] == "1" and "authorization" not in req.headers
+        assert "authorization" not in req.headers
+        if req.url.params["page"] == "2":
+            return httpx.Response(403, text="pagination offset too large")
+        assert req.url.params["page"] == "1"
         return httpx.Response(200, json={"count": 122, "next": "https://hub.docker.com/page-two",
             "results": [{"name": f"repo-{i}", "namespace": "docker", "is_private": False}
                         for i in range(100)]})

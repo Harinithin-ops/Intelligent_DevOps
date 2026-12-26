@@ -10,7 +10,7 @@ You can also open **Operations → Docker** or **Settings → Connections → Do
 2. Choose **Sign in and import**. IntelliDeploy verifies access with Docker Hub before it replaces a saved connection. The server stores the token encrypted with a server-side key. Enter tokens only in this form.
 3. Search the repository list and choose **View tags** for digests, image sizes, platforms and push dates.
 
-**Import public records instead** works without a token. It reads the first page of up to 100 repositories in alphabetical order. The page shows when the result is partial. Authenticated imports support up to 1,000 repositories per namespace. A failed import leaves the previous inventory intact.
+**Import public records instead** works without a token. IntelliDeploy follows inventory pages until Docker Hub reports the end. A failed import leaves the previous inventory intact.
 
 The visible Hub tab refreshes repository metadata every five minutes. **Sync now** checks immediately. Tag details load on demand. Changing namespace replaces the previous Hub inventory. Disconnecting removes the saved connection, its inventory and its history from IntelliDeploy. You can also revoke a token in Docker Hub.
 

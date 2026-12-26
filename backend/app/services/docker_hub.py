@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 from app.core.config import get_settings
 from app.models.auth import DockerFeed
+from app.services.connection_errors import CredentialRejected
 
 HUB = "https://hub.docker.com"
 NAMESPACE = r"^[a-z0-9][a-z0-9_-]{0,63}$"
@@ -44,14 +45,20 @@ def secret(feed: DockerFeed) -> str:
         raise HTTPException(409, "Reconnect Docker Hub to replace the unreadable token.") from None
 
 
+class PublicPageLimit(HTTPException):
+    pass
+
+
 async def request(api: httpx.AsyncClient, path: str, **kwargs) -> dict:
     try:
         result = await api.request("POST" if "json" in kwargs else "GET", path, **kwargs)
         if result.status_code == 429:
             raise HTTPException(429, "Docker Hub rate limit reached. Try again later.")
         if result.status_code == 403 and "pagination offset too large" in result.text:
-            raise HTTPException(403, "Docker Hub requires sign-in to view more pages.")
-        if result.status_code in (400, 401, 403, 404):
+            raise PublicPageLimit(403, "Docker Hub requires sign-in to view more pages.")
+        if result.status_code == 401:
+            raise CredentialRejected()
+        if result.status_code in (400, 403, 404):
             raise HTTPException(403, "Check your Docker ID, namespace and token permissions.")
         if result.is_success:
             data = result.json()
@@ -84,9 +91,17 @@ def items(data: dict) -> list[dict]:
 async def repositories(feed: DockerFeed) -> tuple[list[dict], int]:
     found = {}
     async with hub(feed) as api:
-        for page in range(1, 11):
-            data = await request(api, f"/v2/namespaces/{feed.namespace}/repositories",
-                                 params={"page_size": 100, "page": page, "ordering": "name"})
+        page = 1
+        while True:
+            previous_count = len(found)
+            try:
+                data = await request(api, f"/v2/namespaces/{feed.namespace}/repositories",
+                                     params={"page_size": 100, "page": page, "ordering": "name"})
+            except PublicPageLimit:
+                if page == 1 or feed.encrypted_token:
+                    raise
+                return sorted(found.values(), key=lambda r: r["name"]), count
+            count = data.get("count", len(found))
             for repo in items(data):
                 name = repo["name"]
                 if (not re.fullmatch(REPO, name) or repo.get("namespace") != feed.namespace
@@ -96,12 +111,14 @@ async def repositories(feed: DockerFeed) -> tuple[list[dict], int]:
                                "visibility": "private" if repo.get("is_private") else "public",
                                "pulls": repo.get("pull_count"), "stars": repo.get("star_count"),
                                "updated": repo.get("last_updated")}
-            if not data.get("next") or not feed.encrypted_token:
+            if not data.get("next"):
                 count = data.get("count", len(found))
                 if not isinstance(count, int) or count < len(found) or (not data.get("next") and count != len(found)):
                     raise HTTPException(502, "The inventory changed while importing. Refresh to retry.")
                 return sorted(found.values(), key=lambda r: r["name"]), count
-    raise HTTPException(422, "This import supports up to 1,000 repositories per namespace.")
+            if len(found) == previous_count:
+                raise HTTPException(502, "Docker Hub repeated an inventory page. Try again later.")
+            page += 1
 
 
 async def tags(feed: DockerFeed, repo: str, page: int) -> dict:

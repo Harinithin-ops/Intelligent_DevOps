@@ -75,6 +75,7 @@ def record(feed: DockerFeed, records: list[dict]):
                  "updated": len(changed), "removed": len(removed), "names": names[:5]}
         feed.changes = [event, *(feed.changes or [])][:50]
     feed.records = records
+    feed.last_error, feed.credential_expired = None, False
     feed.synced_at = now
 
 

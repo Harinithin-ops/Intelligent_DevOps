@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
-from app.api.reports import GH, VC, IDENT, client, private, read, projects, vercel_authorization, verified_repository
+from app.api.reports import VC, IDENT, client, private, read, projects, vercel_authorization, verified_repository, github_authorization
 from app.models.auth import AuditLog, User, VercelConnection
 from app.models.projects import Project, Repository
 from app.services.repositories import lock_repository, normalize_github_repository, validate_health_url
@@ -147,7 +147,7 @@ async def repair(project_id: UUID, x_github_authorization: str = Header(""), use
         if not imported or project.health_url or len(repos) != 1:
             return {"updated": False}
         owner, repo = repos[0].full_name.split("/")
-        return await github_details(owner, repo, x_github_authorization, user, db, project_id)
+        return await github_details(owner, repo, await github_authorization(x_github_authorization, user, db), user, db, project_id)
     if not saved:
         return {"updated": False}
     team = saved.team
@@ -157,7 +157,7 @@ async def repair(project_id: UUID, x_github_authorization: str = Header(""), use
     if row.get("id") != project.vercel_project_id:
         raise HTTPException(404, "Deployment source not found")
     source, branch, url = production_details(row)
-    remote = await verified_repository(source, x_github_authorization, user) if source and project.vercel_repository else {}
+    remote = await verified_repository(source, await github_authorization(x_github_authorization, user, db), user) if source and project.vercel_repository else {}
     await attach(db, user, row["name"], row.get("description") or row.get("framework"),
                  source if project.vercel_repository else None, branch, project.vercel_project_id,
                  url, repair_id=project_id, github_id=remote.get("id"))
@@ -165,7 +165,7 @@ async def repair(project_id: UUID, x_github_authorization: str = Header(""), use
 
 
 @router.post("/github/{owner}/{repo}", dependencies=[Depends(require_csrf)])
-async def connect_github(owner: str, repo: str, authorization: str = Header(""),
+async def connect_github(owner: str, repo: str, authorization: str = Depends(github_authorization),
                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     return await github_details(owner, repo, authorization, user, db)
 
@@ -202,7 +202,7 @@ async def github_details(owner, repo, authorization, user, db, repair_id=None):
 
 @router.post("/vercel/{project_id}", dependencies=[Depends(require_csrf)])
 async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
-                         x_github_authorization: str = Header(""),
+                         target: UUID | None = None, x_github_authorization: str = Header(""),
                          authorization: str = Depends(vercel_authorization),
                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     if not re.fullmatch(IDENT, project_id) or len(project_id) > 128:
@@ -212,6 +212,9 @@ async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
     if row.get("id") != project_id or row.get("accountId") != team:
         raise HTTPException(404, "Project not found in the selected workspace")
     full_name, branch, url = production_details(row)
-    remote = await verified_repository(full_name, x_github_authorization, user) if full_name else {}
-    return await attach(db, user, row["name"], row.get("description") or row.get("framework"),
-                        full_name, branch, project_id, url, github_id=remote.get("id"))
+    remote = await verified_repository(full_name, await github_authorization(x_github_authorization, user, db), user) if full_name else {}
+    result = await attach(db, user, row["name"], row.get("description") or row.get("framework"),
+                        full_name, branch, project_id, url, repair_id=target, github_id=remote.get("id"))
+    if result.get("updated") is False:
+        raise HTTPException(409, "This project already has a different Vercel link.")
+    return result

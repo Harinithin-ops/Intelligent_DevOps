@@ -3,13 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Header, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
-from app.api.reports import verified_repository
+from app.api.reports import github_authorization, verified_repository
 from app.core.config import get_settings
 from app.models.auth import AuditLog, User
 from app.models.projects import Project, Repository
@@ -43,6 +43,7 @@ def _serialize_repo(repo: Repository) -> RepositoryOut:
 def _serialize_project(project: Project, repos: list[Repository]) -> ProjectOut:
     return ProjectOut(
         id=str(project.id),
+        docker_image=project.docker_image,
         vercel_project_id=project.vercel_project_id,
         vercel_repository=project.vercel_repository,
         name=project.name,
@@ -154,6 +155,8 @@ async def update_project(
             )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
+    if "docker_image" in payload.model_fields_set:
+        project.docker_image = payload.docker_image or None
     if payload.environment is not None:
         project.environment = payload.environment
 
@@ -196,7 +199,7 @@ async def delete_project(
 @router.post("/{project_id}/repositories", status_code=201, response_model=RepositoryOut, dependencies=[Depends(require_csrf)])
 async def add_repository(
     payload: RepositoryInput,
-    authorization: str = Header(""),
+    authorization: str = Depends(github_authorization),
     project: Project = Depends(get_owned_project),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),

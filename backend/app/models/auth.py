@@ -28,7 +28,21 @@ class User(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)
 
 
-class VercelConnection(Base):
+class ConnectionHealth:
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    credential_expired: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class GithubConnection(ConnectionHealth, Base):
+    __tablename__ = "github_connections"
+    user_id: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    account: Mapped[str] = mapped_column(String(64))
+    encrypted_token: Mapped[str] = mapped_column(String(4096))
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
+class VercelConnection(ConnectionHealth, Base):
+    synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     __tablename__ = "vercel_connections"
 
     user_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
@@ -60,7 +74,7 @@ class AuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
 
 
-class DockerFeed(Base):
+class DockerFeed(ConnectionHealth, Base):
     """One Hub inventory and one temporary local collector per personal workspace."""
     __tablename__ = "docker_feeds"
 

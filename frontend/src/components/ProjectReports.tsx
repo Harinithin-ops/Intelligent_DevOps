@@ -101,7 +101,7 @@ function ConnectProject({ source, token, team, githubToken }: { source: string; 
   </div>;
 }
 
-export function ProjectReports({ connected, onConnected }: { connected: boolean; onConnected: () => Promise<void> }) {
+export function ProjectReports({ connected, onConnected, openConnections }: { openConnections: () => void; connected: boolean; onConnected: () => Promise<void> }) {
   const [links, setLinks] = useState<Record<string, string>>({});
   useEffect(() => {
     const controller = new AbortController();
@@ -119,13 +119,17 @@ export function ProjectReports({ connected, onConnected }: { connected: boolean;
   const [tab, setTab] = useState<Tab>("runs");
   const [page, setPage] = useState(1);
   const [catalog, showCatalog] = useState(false);
-  const hasGithub = connected || !!settings.account || !!settings.gh;
+  const [savedGithub, setSavedGithub] = useState(false);
+  const hasGithub = savedGithub || connected || !!settings.account || !!settings.gh;
   const hasVercel = settings.saved || !!settings.vc;
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     let active = true;
+    apiRequest<{status: string}>("/api/connections/github").then(result => {
+      if (active && result.status !== "not connected") { setSavedGithub(true); setEditing(false); }
+    }).catch(() => {});
     apiRequest<{saved: boolean; team: string}>(connectionPath).then(result => {
       if (active && result.saved) {
         setSettings({ ...empty, saved: true, team: result.team });
@@ -157,8 +161,9 @@ export function ProjectReports({ connected, onConnected }: { connected: boolean;
         <p>Choose a project to see its history or connect it to IntelliDeploy.</p>
       </div>
       <div className="inline-actions">
+        <button className="refresh-button" onClick={openConnections}>Manage connections</button>
         {settings.saved && <span className="status-pill success">Vercel saved</span>}
-        <button disabled={busy} className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : hasVercel ? "Connections" : "Connect Vercel"}</button>
+        <button disabled={busy} className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : "Report options"}</button>
         {(settings.gh || hasVercel) && <button disabled={busy} className="refresh-button" onClick={disconnect}>Disconnect tokens</button>}
       </div>
     </section>
@@ -199,7 +204,7 @@ export function ProjectReports({ connected, onConnected }: { connected: boolean;
         <label>Vercel token<input name="vc" type="password" autoComplete="off" defaultValue={settings.vc} placeholder={settings.saved ? "Enter only to replace" : "Paste your Vercel token"}/></label>
         <label>Vercel team slug or ID<input name="team" defaultValue={settings.team} placeholder="Default workspace"/></label>
       </div>
-      <p>Save your <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">Vercel token</a> encrypted on the server to load projects after sign-in. Only save on a personal account. GitHub tokens stay temporary.</p>
+      <p>Save your <a href="https://vercel.com/account/tokens" target="_blank" rel="noreferrer">Vercel token</a> encrypted on the server to load projects after sign-in. Only save on a personal account. Tokens entered in this form are temporary unless you select Save connection for Vercel.</p>
       <div className="inline-actions">
         <button disabled={busy} className="refresh-button" type="submit" value="once">{settings.saved ? "Use saved connection" : "Use once"}</button>
         <button disabled={busy} className="refresh-button" type="submit" value="save">{busy ? "Verifying…" : settings.saved ? "Replace saved connection" : "Save connection"}</button>

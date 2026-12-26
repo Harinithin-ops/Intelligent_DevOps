@@ -17,6 +17,7 @@ import {
   HeartPulse,
   Menu,
   PlayCircle,
+  Cable,
   RefreshCw,
   ScanSearch,
   Search,
@@ -24,6 +25,7 @@ import {
   ServerCog,
 } from "lucide-react";
 
+import { Connections } from "@/components/Connections";
 import { DockerWorkspace } from "@/components/DockerWorkspace";
 import { OperationsSection } from "@/components/OperationsSections";
 import { OverviewSection } from "@/components/OverviewSection";
@@ -33,7 +35,7 @@ import { apiRequest, getApiBaseUrl, setCsrfToken } from "@/services/api";
 import type { DashboardOverview, PaginatedProjects, Project, User } from "@/types/api";
 
 const navigation = [
-  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2], ["Project reports", GitBranch]] },
+  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2], ["Project reports", GitBranch], ["Connections", Cable]] },
   { title: "Delivery", items: [["CI/CD Pipelines", GitBranch], ["Deployments", PlayCircle]] },
   { title: "Operations", items: [["Infrastructure", ServerCog], ["Docker", Container], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
   { title: "Insights", items: [["AI Intelligence", Bot], ["Security Scanner", ScanSearch], ["Cost Optimization", Coins]] },
@@ -466,10 +468,12 @@ export default function Home() {
             projectId={projectId}
             selectProject={selectProject}
           />
+        ) : active === "Connections" ? (
+          <Connections onProjectChange={() => loadProjects()} />
         ) : active === "Docker" ? (
           <DockerWorkspace />
         ) : active === "Project reports" ? (
-          <ProjectReports connected={!!user.github_connected} onConnected={async () => {
+          <ProjectReports openConnections={() => chooseSection("Connections")} connected={!!user.github_connected} onConnected={async () => {
             setPageOffset(0);
             await Promise.all([loadProjects(0), loadDashboard()]);
           }}/>
