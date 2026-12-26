@@ -10,6 +10,11 @@ const providers = {
   hub: { name: "Docker Hub", icon: Box, path: "/api/docker/hub", detail: "Image repositories and published tags" },
   engine: { name: "Docker Desktop", icon: Laptop, path: "/api/docker/engine", detail: "Images and containers on your computer" },
 };
+const tokenLinks = {
+  github: "https://github.com/settings/personal-access-tokens/new",
+  vercel: "https://vercel.com/account/tokens",
+  hub: "https://app.docker.com/settings/personal-access-tokens",
+};
 type Provider = keyof typeof providers;
 type Health = { provider: Provider; status: string; account: string | null; synced_at: string | null; message: string | null };
 const message = (e: unknown) => e instanceof Error ? e.message : "Could not complete the request. Try again.";
@@ -85,6 +90,7 @@ function ProviderCard({ provider }: { provider: Provider }) {
       {provider === "vercel" && <label>Team slug or ID (optional)<input name="team" defaultValue={health?.account === "Default workspace" ? "" : health?.account || ""}/></label>}
       {provider !== "engine" && <label>{provider === "hub" ? "Read-only token (optional for public images)" : "Access token"}
         <input type="password" autoComplete="new-password" required={provider !== "hub"} name="token"/></label>}
+      {provider !== "engine" && <small><a href={tokenLinks[provider]} target="_blank" rel="noreferrer">Create a {name} token</a></small>}
       <small>{provider === "github" ? "Limit the token to the repositories you use. Choose read access for metadata, contents, Actions, pull requests and issues." :
         provider === "vercel" ? "Use a token scoped to the team you want to monitor." : provider === "engine" ?
         "Generate an upload-only key for the collector. It expires in eight hours and replaces the previous key." : "Use a read-only Docker Hub token for private images."}</small>
@@ -97,9 +103,20 @@ function ProviderCard({ provider }: { provider: Provider }) {
   </article>;
 }
 
-export function Connections({onProjectChange}: {onProjectChange: () => Promise<void>}) {
-  return <div className="dashboard-content integrations"><section aria-labelledby="provider-heading">
-    <h2 id="provider-heading">Provider connections</h2>
-    <div className="provider-grid">{(Object.keys(providers) as Provider[]).map(p => <ProviderCard key={p} provider={p}/>)}</div>
-  </section><ProjectSources onProjectChange={onProjectChange}/></div>;
+export function Connections({onProjectChange, onOpenProjects, projectId}: {
+  onProjectChange: () => Promise<void>; onOpenProjects: () => void; projectId?: string;
+}) {
+  const sources = <ProjectSources initialProjectId={projectId} onProjectChange={onProjectChange}/>;
+  return <div className="dashboard-content integrations">
+    <section className="overview-intro">
+      <div><h2>Connect once</h2><p>Use the same saved accounts for every project. Start with GitHub or Vercel. Docker is optional.</p></div>
+      <button className="refresh-button ts-button" onClick={onOpenProjects}>Go to project import</button>
+    </section>
+    {projectId && sources}
+    <section aria-labelledby="provider-heading">
+      <h2 id="provider-heading">Provider connections</h2>
+      <div className="provider-grid">{(Object.keys(providers) as Provider[]).map(p => <ProviderCard key={p} provider={p}/>)}</div>
+    </section>
+    {!projectId && sources}
+  </div>;
 }

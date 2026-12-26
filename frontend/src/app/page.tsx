@@ -90,6 +90,7 @@ export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [totalProjects, setTotalProjects] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
+  const [sourceProjectId, setSourceProjectId] = useState<string>();
   const [pageOffset, setPageOffset] = useState(0);
   const pageLimit = 10;
 
@@ -265,10 +266,11 @@ export default function Home() {
     setMobileOpen(false);
   };
 
-  const chooseSection = (name: string) => {
+  const chooseSection = (name: string, sourceProject?: string) => {
     setFilter("");
     window.scrollTo(0, 0);
     setActive(name);
+    setSourceProjectId(sourceProject);
     requestAnimationFrame(() => document.getElementById("workspace-title")?.focus({ preventScroll: true }));
     setMobileOpen(false);
   };
@@ -470,17 +472,24 @@ export default function Home() {
             selectProject={selectProject}
           />
         ) : active === "Connections" ? (
-          <Connections onProjectChange={() => loadProjects()} />
+          <Connections projectId={sourceProjectId} onOpenProjects={() => chooseSection("Projects")}
+            onProjectChange={async () => { await Promise.all([loadProjects(), loadDashboard()]); }} />
         ) : active === "Docker" ? (
           <DockerWorkspace />
         ) : active === "Project reports" ? (
-          <ProjectReports openConnections={() => chooseSection("Connections")} connected={!!user.github_connected} onConnected={async () => {
+          <ProjectReports openConnections={() => chooseSection("Connections")} openImport={() => chooseSection("Projects")}
+            connected={!!user.github_connected} onConnected={async () => {
             setPageOffset(0);
             await Promise.all([loadProjects(0), loadDashboard()]);
           }}/>
         ) : active === "Projects" ? (
           <ProjectsSection
-            onOpenReports={() => chooseSection("Project reports")}
+            onOpenConnections={() => chooseSection("Connections")}
+            onEditSources={(id) => chooseSection("Connections", id)}
+            onImported={async () => {
+              setPageOffset(0);
+              await Promise.all([loadProjects(0), loadDashboard()]);
+            }}
             projects={projects}
             error={projectError}
             totalProjects={totalProjects}

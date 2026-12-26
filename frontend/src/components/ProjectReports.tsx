@@ -64,14 +64,14 @@ function ConnectProject({ source, token, team, githubToken }: { source: string; 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState("");
-  const [details, setDetails] = useState<{health_url?: string; github_url?: string} | null>(null);
+  const [details, setDetails] = useState<{health_url?: string; github_url?: string; github_pending?: boolean} | null>(null);
   const name = context.links[source] || created;
   async function connect() {
     setBusy(true);
     setError("");
     try {
-      const path = "/api/reports/links/" + source + (team ? "?team=" + encodeURIComponent(team) : "");
-      const result = await apiRequest<{name: string; health_url?: string; github_url?: string}>(path, {
+      const path = "/api/reports/links/" + source + (team ? "?team=" + encodeURIComponent(team) + "&allow_without_github=true" : "");
+      const result = await apiRequest<{name: string; health_url?: string; github_url?: string; github_pending?: boolean}>(path, {
         method: "POST", headers: { ...(token && {Authorization: "Bearer " + token}),
           ...(githubToken && {"X-GitHub-Authorization": "Bearer " + githubToken}) },
       });
@@ -90,18 +90,21 @@ function ConnectProject({ source, token, team, githubToken }: { source: string; 
       </button>
       {details && <div className="project-details">
         {details.github_url && <a href={details.github_url} target="_blank" rel="noreferrer">{details.github_url}</a>}
+        {details.github_pending && <small>Vercel linked. Check GitHub in Connections, then sync again to add the repository.</small>}
         {details.health_url ? <a href={details.health_url} target="_blank" rel="noreferrer">{details.health_url}</a> :
           <small>No published website found. Connect the deployment from Vercel if available.</small>}
       </div>}
     </> :
       <button className="refresh-button" disabled={busy} onClick={connect}>
-        <Plus size={16}/>{busy ? "Connecting…" : "Connect to Projects"}
+        <Plus size={16}/>{busy ? "Importing…" : "Import project"}
       </button>}
     {error && <small role="alert">{error}</small>}
   </div>;
 }
 
-export function ProjectReports({ connected, onConnected, openConnections }: { openConnections: () => void; connected: boolean; onConnected: () => Promise<void> }) {
+export function ProjectReports({ connected, onConnected, openConnections, openImport }: {
+  openConnections: () => void; openImport: () => void; connected: boolean; onConnected: () => Promise<void>;
+}) {
   const [links, setLinks] = useState<Record<string, string>>({});
   useEffect(() => {
     const controller = new AbortController();
@@ -114,7 +117,7 @@ export function ProjectReports({ connected, onConnected, openConnections }: { op
   }
   const [settings, setSettings] = useState(empty);
   const [revision, setRevision] = useState(0);
-  const [editing, setEditing] = useState(!connected);
+  const [editing, setEditing] = useState(false);
   const [id, select] = useState(0);
   const [tab, setTab] = useState<Tab>("runs");
   const [page, setPage] = useState(1);
@@ -161,6 +164,7 @@ export function ProjectReports({ connected, onConnected, openConnections }: { op
         <p>Choose a project to see its history or connect it to IntelliDeploy.</p>
       </div>
       <div className="inline-actions">
+        <button className="refresh-button ts-button" onClick={openImport}>Import projects</button>
         <button className="refresh-button" onClick={openConnections}>Manage connections</button>
         {settings.saved && <span className="status-pill success">Vercel saved</span>}
         <button disabled={busy} className="refresh-button" onClick={() => setEditing(!editing)}>{editing ? "Close" : "Report options"}</button>
@@ -218,7 +222,7 @@ export function ProjectReports({ connected, onConnected, openConnections }: { op
     {catalog && hasVercel ? <VercelCatalog key={revision} settings={settings}/> : hasGithub ?
       <Browser key={revision} settings={settings} connect={() => {setEditing(true); window.scrollTo(0,0);}}
         id={id} select={select} tab={tab} setTab={setTab} page={page} setPage={setPage}/> :
-      !editing && <p className="panel">Connect Vercel or enter a GitHub username to start.</p>}
+      !editing && <p className="panel">Connect GitHub or Vercel in Connections to see your project reports.</p>}
     </ProjectLinks.Provider>
   </div>;
 }

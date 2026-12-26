@@ -58,9 +58,15 @@ async def read(api, path, **params):
         raise HTTPException(502, "Provider unavailable. Try again shortly.") from None
 
 
+def has_repository_membership(row):
+    permissions = row.get("permissions") or {}
+    return (permissions.get("push") is True or permissions.get("admin") is True
+            or (row.get("private") is True and permissions.get("pull") is True))
+
+
 async def verified_repository(full_name, authorization, user):
     if not authorization:
-        raise HTTPException(403, "Enter a GitHub token to verify repository access.")
+        raise HTTPException(403, "Connect GitHub in Connections to verify repository access.")
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", full_name) or full_name.split("/")[1] in (".", ".."):
         raise HTTPException(422, "Invalid GitHub repository")
     async with client(GH, authorization) as api:
@@ -68,11 +74,9 @@ async def verified_repository(full_name, authorization, user):
         row = await read(api, "/repos/" + full_name)
     if not profile.get("id") or (user.github_user_id and str(profile["id"]) != user.github_user_id):
         raise HTTPException(403, "Use a token from your linked GitHub account.")
-    permissions = row.get("permissions") or {}
     # Public read access alone does not grant access to private webhook activity.
     if (row.get("full_name", "").lower() != full_name.lower() or not isinstance(row.get("id"), int)
-            or not (permissions.get("push") is True or permissions.get("admin") is True
-                    or (row.get("private") is True and permissions.get("pull") is True))):
+            or not has_repository_membership(row)):
         raise HTTPException(403, "GitHub could not confirm repository membership.")
     return row
 
@@ -101,19 +105,24 @@ async def github_authorization(authorization: str = Header(""), user: User = Dep
 @router.get("/repositories")
 async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$"),
                        page: int = Query(1, ge=1), authorization: str = Depends(github_authorization),
+                       for_import: bool = False,
                        user: User = Depends(get_current_user)):
     async with client(GH, authorization) as api:
         if authorization:
             path = "/user/repos"
         else:
+            if for_import:
+                raise HTTPException(403, "Connect GitHub in Connections to import repositories.")
             if not account and user.github_user_id:
                 account = (await read(api, f"/user/{int(user.github_user_id)}"))["login"]
             if not account:
                 raise HTTPException(400, "Enter a public GitHub username or connect a token.")
             path = f"/users/{account}/repos"
         data = await read(api, path, sort="updated", per_page=100, page=page)
-        return [pick(r, "id full_name description language default_branch private archived "
-                        "stargazers_count forks_count open_issues_count pushed_at updated_at") for r in data]
+        items = [pick(r, "id full_name description language default_branch private archived "
+                         "stargazers_count forks_count open_issues_count pushed_at updated_at")
+                 for r in data if not for_import or has_repository_membership(r)]
+        return {"items": items, "more": len(data) == 100} if for_import else items
 
 
 @router.get("/github/{owner}/{repo}/{kind}")

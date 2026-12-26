@@ -16,7 +16,8 @@
 .integrations form, .collector-key { margin-top: 14px; gap: 12px; }
 .integrations form button, .collector-key button { justify-self: start; }
 .sources-editor { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 20px; }
-.sources-editor > form, .sources-editor > p { grid-column: 1 / -1; }
+.source-overrides, .sources-editor > p { grid-column: 1 / -1; }
+.sources-editor > div { min-width: 0; overflow-wrap: anywhere; }
 .integrations input,.integrations select { min-width: 0; max-width: 100%; }
 .sources-editor ul { padding-left: 1.1rem; overflow-wrap: anywhere; }
 .project-sources .panel-heading { flex-wrap: wrap; }

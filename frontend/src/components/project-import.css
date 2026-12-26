@@ -1,0 +1,46 @@
+.project-import { display: grid; gap: 14px; }
+.project-import .panel-heading { flex-wrap: wrap; margin: 0; }
+.project-import p { margin: 0; }
+.project-import .panel-heading p { margin-top: 4px; }
+.project-import-controls, .project-import-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.project-import-controls input[type="search"] { flex: 1 1 220px; min-width: 0; }
+.project-import-controls label, .project-import-list label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+.app-shell .workspace .project-import input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  flex: 0 0 16px;
+  padding: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.project-import-list {
+  padding: 0;
+  margin: 0;
+  border-block: 1px solid var(--line);
+  list-style: none;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.project-import-list li + li { border-top: 1px solid var(--line); }
+.project-import-list label {
+  padding: 10px;
+  min-height: 50px;
+  overflow-wrap: anywhere;
+}
+.project-import-list label:has(input) { cursor: pointer; }
+.project-import-list svg { flex-shrink: 0; }
+.project-import-list small { display: block; color: var(--muted); margin-top: 2px; }
+.project-import-list li:focus-within, .project-import-list li:has(:checked) { background: var(--surface-quiet); }
+.project-import [role="status"]:empty { display: none; }
+.project-import-errors { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }

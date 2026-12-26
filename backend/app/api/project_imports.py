@@ -18,19 +18,25 @@ router = APIRouter(prefix="/api/reports/links", dependencies=[Depends(private)])
 
 
 @router.get("")
-async def links(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def links(status: bool = False, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     rows = await db.execute(
-        select(Project.id, Project.name, Project.vercel_project_id, Repository.full_name)
+        select(Project.id, Project.name, Project.vercel_project_id, Project.vercel_repository, Repository.full_name)
         .outerjoin(Repository, Repository.project_id == Project.id)
         .where(Project.owner_id == user.id)
         .order_by(Project.created_at, Project.id)
     )
     result = {}
-    for pid, name, vercel, repo in rows:
+    for pid, name, vercel, source, repo in rows:
         if vercel:
-            result["vercel/" + vercel] = name
+            key = "vercel/" + vercel
+            if status:
+                entry = result.setdefault(key, {"name": name, "github_linked": False})
+                if source and repo and source.lower() == repo.lower():
+                    entry["github_linked"] = True
+            else:
+                result[key] = name
         if repo:
-            result.setdefault("github/" + repo.lower(), name)
+            result.setdefault("github/" + repo.lower(), {"name": name, "github_linked": True} if status else name)
     return result
 
 
@@ -203,6 +209,7 @@ async def github_details(owner, repo, authorization, user, db, repair_id=None):
 @router.post("/vercel/{project_id}", dependencies=[Depends(require_csrf)])
 async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
                          target: UUID | None = None, x_github_authorization: str = Header(""),
+                         allow_without_github: bool = False,
                          authorization: str = Depends(vercel_authorization),
                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     if not re.fullmatch(IDENT, project_id) or len(project_id) > 128:
@@ -212,9 +219,21 @@ async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
     if row.get("id") != project_id or row.get("accountId") != team:
         raise HTTPException(404, "Project not found in the selected workspace")
     full_name, branch, url = production_details(row)
-    remote = await verified_repository(full_name, await github_authorization(x_github_authorization, user, db), user) if full_name else {}
+    remote = {}
+    github_pending = False
+    if full_name:
+        try:
+            remote = await verified_repository(
+                full_name, await github_authorization(x_github_authorization, user, db), user
+            )
+        except HTTPException as exc:
+            if not allow_without_github or exc.status_code not in (403, 409, 429, 502, 503):
+                raise
+            # Import the authorized deployment without storing an unverified repository link.
+            full_name = None
+            github_pending = True
     result = await attach(db, user, row["name"], row.get("description") or row.get("framework"),
                         full_name, branch, project_id, url, repair_id=target, github_id=remote.get("id"))
     if result.get("updated") is False:
         raise HTTPException(409, "This project already has a different Vercel link.")
-    return result
+    return {**result, "github_pending": github_pending}

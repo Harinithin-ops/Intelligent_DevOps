@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CircleAlert, FolderGit2, GitBranch, Pencil, RefreshCw, Trash2, Webhook } from "lucide-react";
+import { CircleAlert, GitBranch, Pencil, RefreshCw, Trash2, Webhook } from "lucide-react";
 
 import { apiRequest, getApiBaseUrl } from "@/services/api";
 import type { PaginatedWebhookEvents, Project, WebhookEvent } from "@/types/api";
+import { ProjectImport } from "./ProjectImport";
 
 export function ProjectsSection({
   projects,
@@ -15,7 +16,9 @@ export function ProjectsSection({
   onChangePage,
   onRefreshProjects,
   onRefreshDashboard,
-  onOpenReports,
+  onOpenConnections,
+  onEditSources,
+  onImported,
 }: {
   projects: Project[];
   error: string | null;
@@ -25,7 +28,9 @@ export function ProjectsSection({
   onChangePage: (offset: number) => void;
   onRefreshProjects: () => Promise<void>;
   onRefreshDashboard: () => Promise<void>;
-  onOpenReports: () => void;
+  onOpenConnections: () => void;
+  onEditSources: (id: string) => void;
+  onImported: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -33,7 +38,6 @@ export function ProjectsSection({
   const [environment, setEnvironment] = useState("staging");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editForm, setEditForm] = useState({ name: "", description: "", health_url: "", environment: "staging" });
-  const [repoValues, setRepoValues] = useState<Record<string, { full_name: string; html_url: string; default_branch: string }>>({});
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -51,7 +55,7 @@ export function ProjectsSection({
           const result = await apiRequest<{updated: boolean}>(`/api/reports/links/repair/${project.id}`, {method: "POST"});
           changed ||= result.updated;
         } catch {
-          setError(`Could not sync ${project.name}. Check the provider connection in Project Reports.`);
+          // Explicit source changes show their own errors in Connections.
         }
       }
       if (changed) await Promise.all([onRefreshProjects(), onRefreshDashboard()]);
@@ -159,32 +163,6 @@ export function ProjectsSection({
     }
   };
 
-  const addRepository = async (event: React.FormEvent<HTMLFormElement>, projectId: string) => {
-    event.preventDefault();
-    setError("");
-    setNotice("");
-    const form = event.currentTarget;
-    const token = String(new FormData(form).get("githubToken") ?? "").trim();
-    const values = repoValues[projectId] ?? { full_name: "", html_url: "", default_branch: "main" };
-    try {
-      await apiRequest(`/api/projects/${projectId}/repositories`, {
-        method: "POST",
-        headers: token ? {Authorization: "Bearer " + token} : {},
-        body: JSON.stringify({
-          full_name: values.full_name,
-          html_url: values.html_url,
-          default_branch: values.default_branch || "main",
-        }),
-      });
-      setRepoValues({ ...repoValues, [projectId]: { full_name: "", html_url: "", default_branch: "main" } });
-      form.reset();
-      setNotice("Repository access verified.");
-      await Promise.all([onRefreshProjects(), onRefreshDashboard()]);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not add repository");
-    }
-  };
-
   const reprocessEvent = async (eventId: string) => {
     setError("");
     try {
@@ -203,10 +181,9 @@ export function ProjectsSection({
       <section className="overview-intro">
         <div>
           <h2>{totalProjects} connected {totalProjects===1?"project":"projects"}</h2>
-          <p>Import a project from GitHub or Vercel, or enter the details yourself.</p>
+          <p>Track your repositories, deployments, and websites together.</p>
         </div>
         <div className="inline-actions">
-        <button className="refresh-button ts-button" onClick={onOpenReports}>Import project</button>
         <button className="refresh-button" onClick={() => void Promise.all([onRefreshProjects(), loadEvents()])}>
           <RefreshCw size={14} />
           Refresh list
@@ -228,6 +205,8 @@ export function ProjectsSection({
         </section>
       )}
       {notice && <section className="notice-banner">{notice}</section>}
+
+      <ProjectImport onOpenConnections={onOpenConnections} onImported={onImported} />
 
       <details className="panel project-create">
         <summary>Create a project manually</summary>
@@ -260,13 +239,7 @@ export function ProjectsSection({
         </form>
       </details>
 
-      {projects.length === 0 ? (loadError ? null : (
-        <section className="panel projects-empty">
-          <FolderGit2 size={24} />
-          <h2>No projects yet</h2>
-          <p>Choose Import project to connect an existing repository or Vercel project.</p>
-        </section>
-      )) : (
+      {projects.length > 0 && (
         <div className="projects-list">
           {projects.map((p) => (
             <article className="panel project-item" key={p.id}>
@@ -325,7 +298,7 @@ export function ProjectsSection({
                       <GitBranch size={15} />
                       {repo.html_url} · {repo.default_branch}
                     </a>
-                    {!repo.verified && <small>Verification required. Sync this repository in Project Reports or add it again below.</small>}
+                    {!repo.verified && <small>Verify access in project sources.</small>}
                     <button
                       type="button"
                       className="icon-button danger-icon"
@@ -338,61 +311,9 @@ export function ProjectsSection({
                 ))}
               </div>
 
-              <details className="optional-repository">
-              <summary>{p.repositories.length ? "Add another repository" : "Add repository manually"}</summary>
-              <form className="repo-form-extended" onSubmit={(e) => void addRepository(e, p.id)}>
-                <input name="githubToken" type="password" autoComplete="off" aria-label="GitHub token" placeholder="GitHub token if not already connected" />
-                <input
-                  aria-label="Repository owner/name"
-                  placeholder="owner/repository"
-                  value={repoValues[p.id]?.full_name ?? ""}
-                  onChange={(e) =>
-                    setRepoValues({
-                      ...repoValues,
-                      [p.id]: {
-                        full_name: e.target.value,
-                        html_url: repoValues[p.id]?.html_url ?? "",
-                        default_branch: repoValues[p.id]?.default_branch ?? "main",
-                      },
-                    })
-                  }
-                  required
-                />
-                <input
-                  aria-label="Repository URL"
-                  type="url"
-                  placeholder="https://github.com/owner/repository"
-                  value={repoValues[p.id]?.html_url ?? ""}
-                  onChange={(e) =>
-                    setRepoValues({
-                      ...repoValues,
-                      [p.id]: {
-                        full_name: repoValues[p.id]?.full_name ?? "",
-                        html_url: e.target.value,
-                        default_branch: repoValues[p.id]?.default_branch ?? "main",
-                      },
-                    })
-                  }
-                  required
-                />
-                <input
-                  aria-label="Default branch"
-                  placeholder="main"
-                  value={repoValues[p.id]?.default_branch ?? "main"}
-                  onChange={(e) =>
-                    setRepoValues({
-                      ...repoValues,
-                      [p.id]: {
-                        full_name: repoValues[p.id]?.full_name ?? "",
-                        html_url: repoValues[p.id]?.html_url ?? "",
-                        default_branch: e.target.value,
-                      },
-                    })
-                  }
-                />
-                <button className="refresh-button">Connect repository</button>
-              </form>
-              </details>
+              <div className="inline-actions">
+                <button className="refresh-button" onClick={() => onEditSources(p.id)}>Edit project sources</button>
+              </div>
             </article>
           ))}
         </div>
