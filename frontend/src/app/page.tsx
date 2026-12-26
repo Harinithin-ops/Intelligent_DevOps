@@ -9,6 +9,7 @@ import {
   ChevronRight,
   CircleAlert,
   CloudCog,
+  Container,
   Coins,
   FolderGit2,
   Gauge,
@@ -23,6 +24,7 @@ import {
   ServerCog,
 } from "lucide-react";
 
+import { DockerWorkspace } from "@/components/DockerWorkspace";
 import { OperationsSection } from "@/components/OperationsSections";
 import { OverviewSection } from "@/components/OverviewSection";
 import { ProjectsSection } from "@/components/ProjectsSection";
@@ -33,7 +35,7 @@ import type { DashboardOverview, PaginatedProjects, Project, User } from "@/type
 const navigation = [
   { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2], ["Project reports", GitBranch]] },
   { title: "Delivery", items: [["CI/CD Pipelines", GitBranch], ["Deployments", PlayCircle]] },
-  { title: "Operations", items: [["Infrastructure", ServerCog], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
+  { title: "Operations", items: [["Infrastructure", ServerCog], ["Docker", Container], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
   { title: "Insights", items: [["AI Intelligence", Bot], ["Security Scanner", ScanSearch], ["Cost Optimization", Coins]] },
 ] as const;
 
@@ -126,6 +128,14 @@ export default function Home() {
     }
   }, [pageOffset]);
 
+  // The Docker deep link also survives the GitHub sign-in redirect.
+  const openRequestedWorkspace = () => {
+    if (sessionStorage.getItem("intellideploy.openDocker") === "yes") {
+      sessionStorage.removeItem("intellideploy.openDocker");
+      setActive("Docker");
+    }
+  };
+
   const loadDashboard = useCallback(async () => {
     setRefreshing(true);
     setError(null);
@@ -141,12 +151,19 @@ export default function Home() {
 
   useEffect(() => {
     let cancelled = false;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("connect") === "docker") {
+      sessionStorage.setItem("intellideploy.openDocker", "yes");
+      url.searchParams.delete("connect");
+      window.history.replaceState(null, "", url);
+    }
     void (async () => {
       try {
         const account = await apiRequest<User>("/api/auth/me");
         if (cancelled) return;
         setCsrfToken(account.csrf_token);
         setUser(account);
+        openRequestedWorkspace();
         setCheckingSession(false);
         try {
         const [overviewResult, projectResult] = await Promise.allSettled([
@@ -192,6 +209,7 @@ export default function Home() {
       setCsrfToken(account.csrf_token);
       setUser(account);
       setConfirmGithub(false);
+      openRequestedWorkspace();
       setCheckingSession(false);
       try {
         await Promise.all([loadDashboard(), loadProjects(0)]);
@@ -448,6 +466,8 @@ export default function Home() {
             projectId={projectId}
             selectProject={selectProject}
           />
+        ) : active === "Docker" ? (
+          <DockerWorkspace />
         ) : active === "Project reports" ? (
           <ProjectReports connected={!!user.github_connected} onConnected={async () => {
             setPageOffset(0);
@@ -471,6 +491,7 @@ export default function Home() {
         ) : (
           <OperationsSection
             section={active}
+            onOpenDocker={() => chooseSection("Docker")}
             projectId={projectId}
             selectProject={selectProject}
             user={user}

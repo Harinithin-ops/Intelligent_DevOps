@@ -1057,8 +1057,76 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .app-shell, .app-shell *, .app-shell *::before, .app-shell *::after {
+  .app-shell,
+  .app-shell *,
+  .app-shell *::before,
+  .app-shell *::after {
     transition: none !important;
     animation: none !important;
+  }
+}
+
+/* Docker sign-in and inventories */
+.app-shell .workspace .docker-page button[aria-pressed="true"] {
+  background: var(--tint);
+  color: #075947;
+  border-color: #9ec4b6;
+}
+.app-shell .docker-login {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(230px, 0.85fr);
+  gap: 30px;
+}
+.app-shell .docker-login aside {
+  background: var(--surface-quiet);
+  border-radius: 9px;
+  padding: 22px;
+}
+.app-shell .docker-login aside svg {
+  color: var(--accent);
+}
+.app-shell .workspace .docker-login aside > * + *,
+.app-shell .docker-page .docker-fields,
+.app-shell .docker-login .inline-actions,
+.app-shell .docker-pair .inline-actions,
+.app-shell .docker-pair label {
+  margin-top: 18px;
+}
+.app-shell .docker-page .docker-fields {
+  display: grid;
+  gap: 14px;
+}
+.app-shell .docker-fields label {
+  display: grid;
+  gap: 6px;
+}
+.app-shell .docker-login aside a {
+  display: inline-block;
+  font-weight: 550;
+}
+.app-shell .docker-page .list-row {
+  flex-wrap: wrap;
+}
+.app-shell .workspace .docker-page .list-row > .panel {
+  flex-basis: 100%;
+  box-shadow: none;
+  background: var(--surface-quiet);
+}
+.app-shell .docker-page .list-row code,
+.app-shell .docker-pair code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.app-shell .docker-pair ol {
+  padding-left: 22px;
+  list-style: decimal;
+}
+.app-shell .docker-pair li {
+  margin-block: 12px;
+}
+@media (max-width: 960px) {
+  .app-shell .docker-login {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 22px;
   }
 }

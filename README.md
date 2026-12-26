@@ -36,6 +36,10 @@ AI-assisted DevOps automation and cloud reliability platform.
 - **AI Intelligence Engine**: Scikit-learn `IsolationForest` anomaly detection, linear-trend failure prediction, and a grounded DevOps troubleshooting assistant backed strictly by recorded platform state.
 - **Self-Healing, Security, Incidents & Cost Estimates**: Policy evaluation and recovery records (cooldowns, retry limits, approval gates), Trivy JSON import and config checks, incident tracking, and estimated costs.
 
+## Docker inventory
+
+Use **Operations → Docker** to sign in to Docker Hub, import public repositories, or pair a local Docker Engine. See the [Docker connection guide](docs/DOCKER.md).
+
 ## Production deployment
 
 Deploy from the repository root using [Vercel Services](https://vercel.com/docs/services). The root `vercel.json` routes `/api/*` to FastAPI and serves the Next.js dashboard on the same HTTPS domain. See the [Vercel deployment guide](docs/VERCEL_DEPLOYMENT.md) for PostgreSQL, environment variables, migrations, and release checks.

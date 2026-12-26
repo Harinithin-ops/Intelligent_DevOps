@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.core.config import get_settings
-from app.models.auth import User
+from app.models.auth import DockerFeed, User
 from app.models.devops import Alert, InfrastructureMetric
 from app.models.projects import Project
 from app.schemas.devops import MetricIngest
@@ -172,7 +172,11 @@ async def infrastructure_status(
         projects = (
             await db.execute(select(Project).where(Project.owner_id == user.id).order_by(Project.created_at.desc()))
         ).scalars().all()
+    hub = await db.get(DockerFeed, (user.id, "hub"))
+    engine = await db.get(DockerFeed, (user.id, "engine"))
     return {
+        "docker_hub_namespace": hub.namespace if hub else None,
+        "docker_engine_synced_at": engine.synced_at if engine else None,
         "latest_probe": {
             "http_status": probe.http_status, "recorded_at": probe.recorded_at,
             "response_time_ms": probe.response_time_ms,

@@ -26,8 +26,8 @@ import type {
 
 type Infra = {
   latest_probe?: Pick<MetricRecord, "recorded_at" | "response_time_ms" | "http_status"> | null;
-  docker_inspection_enabled: boolean;
-  docker_api_configured: boolean;
+  docker_hub_namespace: string | null;
+  docker_engine_synced_at: string | null;
   kubernetes_configured: boolean;
   prometheus_configured: boolean;
   github_oauth_configured: boolean;
@@ -37,6 +37,7 @@ type Props = {
   section: string;
   user: User;
   onRefreshDashboard: () => Promise<void>;
+  onOpenDocker: () => void;
   projectId: string;
   selectProject: (id: string) => void;
 };
@@ -166,6 +167,7 @@ export function OperationsSection(props: Props) {
 }
 
 function Workspace({
+  onOpenDocker,
   section,
   user,
   onRefreshDashboard,
@@ -645,15 +647,15 @@ function Workspace({
                   <Summary
                     items={[
                       [
-                        "Docker",
-                        infraStatus?.docker_inspection_enabled && infraStatus?.docker_api_configured
-                          ? "Configured"
-                          : "Not configured",
+                        "Docker workspace",
+                        infraStatus?.docker_hub_namespace || (infraStatus?.docker_engine_synced_at ? "Imported" : "No import"),
+                        infraStatus?.docker_engine_synced_at ? "Engine snapshot · " + when(infraStatus.docker_engine_synced_at) : "No engine snapshot",
                       ],
                       ["Kubernetes", infraStatus?.kubernetes_configured ? "Configured" : "Not configured"],
                       ["Prometheus", infraStatus?.prometheus_configured ? "Configured" : "Not configured"],
                     ]}
                   />
+                  <div><button className="refresh-button" onClick={onOpenDocker}>Open Docker inventory</button></div>
                   <details className="panel ops-tools">
                     <summary>Record a measurement manually</summary>
                     <p>
@@ -1376,31 +1378,13 @@ function Workspace({
                   <article className="integration-card">
                     <div className="integration-card-top">
                       <span className="integration-icon docker-icon">DK</span>
-                      <span
-                        className={`status-pill ${infraStatus?.docker_inspection_enabled && infraStatus?.docker_api_configured ? "success" : "pending_approval"}`}
-                      >
-                        {infraStatus?.docker_inspection_enabled && infraStatus?.docker_api_configured
-                          ? "Configured"
-                          : "Setup required"}
-                      </span>
+                      <span className="muted-copy">{infraStatus?.docker_hub_namespace || "No Hub import"}</span>
                     </div>
                     <h3>Docker</h3>
-                    <p>
-                      Container inspection requires a configured Docker API endpoint or restricted proxy, plus
-                      a live inspection client. The Docker socket is not mounted into this API.
-                    </p>
+                    <p>Import Docker Hub repositories and tags, or pair Docker Desktop to track containers and local images.</p>
+                    <p>{infraStatus?.docker_engine_synced_at ? "Last engine snapshot · "+when(infraStatus.docker_engine_synced_at) : "No engine snapshot yet."}</p>
                     <div className="integration-actions">
-                      <a
-                        className="refresh-button"
-                        href="https://docs.docker.com/engine/security/protect-access/"
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        Secure access guide
-                      </a>
-                      <span className="integration-hint">
-                        Inspection: {infraStatus?.docker_inspection_enabled ? "enabled" : "disabled"}
-                      </span>
+                      <button className="refresh-button" onClick={onOpenDocker}>Open Docker</button>
                     </div>
                   </article>
                 </div>

@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.core.database as db_module
-from app.api import ai, auth, dashboard, health, monitoring, operations, pipelines, project_imports, projects, reports, webhooks
+from app.api import ai, auth, dashboard, docker, health, monitoring, operations, pipelines, project_imports, projects, reports, webhooks
 from app.core.config import PLACEHOLDER_SECRETS, get_settings
 
 logger = logging.getLogger("intellideploy")
@@ -52,6 +52,7 @@ def create_app() -> FastAPI:
         return JSONResponse(status_code=500, content={"detail": "An internal server error occurred"})
 
     application.include_router(health.router)
+    application.include_router(docker.router)
     application.include_router(reports.router)
     application.include_router(project_imports.router)
     application.include_router(auth.router)
