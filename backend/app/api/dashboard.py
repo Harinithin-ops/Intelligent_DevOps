@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import desc, func, select
+from sqlalchemy import case, desc, literal, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
@@ -51,6 +51,7 @@ async def dashboard_overview(
                 "open_alerts": 0,
             },
             "series": {"cpu": [], "memory": [], "network": [], "deployments": [], "response_time": []},
+            "attention": [],
             "recent_activity": [],
             "readiness": [],
             "demo_data": False,
@@ -126,6 +127,7 @@ async def dashboard_overview(
             {
                 "id": str(ev.id),
                 "kind": "webhook",
+                "project_id": str(ev.project_id) if ev.project_id in project_ids else None,
                 "title": f"{ev.event_type} · {ev.repository or 'unlinked repo'}",
                 "detail": ev.summary or f"GitHub {ev.event_type} delivery",
                 "actor": ev.actor,
@@ -134,12 +136,22 @@ async def dashboard_overview(
                 "timestamp": ev.received_at,
             }
         )
+    alerts = select(Alert.project_id, Alert.message.label("title"), Alert.severity,
+                    Alert.triggered_at.label("time")).where(Alert.project_id.in_(project_ids), Alert.status == "open")
+    incidents = select(Incident.project_id, Incident.title, Incident.severity, Incident.detected_at).where(
+        Incident.project_id.in_(project_ids), Incident.status != "resolved")
+    issues = alerts.add_columns(literal("alert").label("kind")).union_all(
+        incidents.add_columns(literal("incident"))).subquery()
+    priority = case({"critical": 0, "high": 1, "warning": 2, "medium": 2, "low": 3},
+                    value=issues.c.severity, else_=4)
+    attention = (await db.execute(select(issues).order_by(priority, issues.c.time.desc()).limit(10))).mappings().all()
     project_names = {p.id: p.name for p in projects}
     for run in recent_runs:
         activity.append(
             {
                 "id": str(run.id),
                 "kind": "pipeline",
+                "project_id": str(run.project_id),
                 "title": f"{project_names[run.project_id]} · {run.branch}",
                 "detail": f"Pipeline run · {run.trigger_source}",
                 "actor": run.trigger_source,
@@ -251,6 +263,7 @@ async def dashboard_overview(
             "response_time": rt_series,
         },
         "demo_data": any(m.source == "demo-sample" for m in metrics_rows),
+        "attention": [dict(issue) for issue in attention],
         "recent_activity": activity[:12],
         "readiness": readiness,
     }

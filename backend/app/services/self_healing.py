@@ -129,7 +129,7 @@ async def evaluate_recovery(
         return {"decision": "pending_approval", "action": action}
 
     # Execute safe, policy-approved low-risk recovery record
-    status = "recorded" if policy.action_type in {"restart_container", "scale_replicas"} else "executed"
+    status = "executed" if policy.action_type == "create_incident" else "recorded"
     result_msg = await _apply_recovery_record(db, project, policy.action_type)
     action = RecoveryAction(
         project_id=project.id,
@@ -139,7 +139,7 @@ async def evaluate_recovery(
         reason=reason,
         requires_approval=False,
         approved_by="policy:auto",
-        executed_at=now,
+        executed_at=now if status == "executed" else None,
         result_message=result_msg,
     )
     db.add(action)
@@ -168,7 +168,6 @@ async def _apply_recovery_record(db: AsyncSession, project: Project, action_type
         ).scalars().all()
         if len(deployments) >= 2:
             latest, previous = deployments[0], deployments[1]
-            latest.status = "rolled_back"
             rollback = Deployment(
                 project_id=project.id,
                 environment_id=previous.environment_id,
@@ -176,7 +175,7 @@ async def _apply_recovery_record(db: AsyncSession, project: Project, action_type
                 commit_sha=previous.commit_sha,
                 strategy="rollback",
                 traffic_percent=100,
-                status="succeeded",
+                status="recorded",
                 health_status="unknown",
                 previous_deployment_id=latest.id,
                 deployed_by="self-healing-engine",

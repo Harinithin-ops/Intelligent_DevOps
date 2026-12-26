@@ -269,6 +269,7 @@ export default function Home() {
     setFilter("");
     window.scrollTo(0, 0);
     setActive(name);
+    requestAnimationFrame(() => document.getElementById("workspace-title")?.focus({ preventScroll: true }));
     setMobileOpen(false);
   };
 
@@ -441,7 +442,7 @@ export default function Home() {
             </button>
             <div>
               <span className="section-parent">{navigation.find(group => group.items.some(([name]) => name === active))?.title ?? "Account"}</span>
-              <h1 className="ts-title">{active}</h1>
+              <h1 tabIndex={-1} id="workspace-title" className="ts-title">{active}</h1>
             </div>
           </div>
           <div className="header-actions">
@@ -493,7 +494,7 @@ export default function Home() {
             onRefreshDashboard={loadDashboard}
           />
         ) : (
-          <OperationsSection
+          <OperationsSection services={dashboard?.services}
             section={active}
             onOpenDocker={() => chooseSection("Docker")}
             projectId={projectId}

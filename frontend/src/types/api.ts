@@ -63,6 +63,7 @@ export type PaginatedWebhookEvents = {
 };
 
 export type ActivityItem = {
+  project_id?: string | null;
   id: string;
   kind: string;
   title: string;
@@ -105,6 +106,7 @@ export type DashboardOverview = {
     deployments: MetricPoint[];
     response_time: MetricPoint[];
   };
+  attention?: { project_id: string; title: string; severity: string; kind: string; time: string }[];
   recent_activity: ActivityItem[];
   readiness: ReadinessItem[];
   demo_data: boolean;

@@ -1,10 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { apiRequest } from "@/services/api";
-import { Trend } from "./RecordViews";
 import {
-  Activity,
   Check,
   ChevronRight,
   CircleAlert,
@@ -15,7 +12,7 @@ import {
   Search,
   Webhook,
 } from "lucide-react";
-import type { DashboardOverview, ReadinessItem, MetricRecord } from "@/types/api";
+import type { DashboardOverview, ReadinessItem } from "@/types/api";
 
 const when = (time: string) =>
   new Date(time).toLocaleString(undefined, {
@@ -24,11 +21,12 @@ const when = (time: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
-function health(item: ReadinessItem) {
+function health(item: ReadinessItem, now: number) {
   const probe = item.checks.find((c) => c.label === "Latest HTTP probe");
-  if (probe?.status === "failed") return "Failed";
-  if (probe?.status === "ready") return "Passing";
-  return item.health_url ? "Unchecked" : "No endpoint";
+  if (item.last_probe && now - Date.parse(item.last_probe) > 900000) return "Last check stale";
+  if (probe?.status === "failed") return "Down";
+  if (probe?.status === "ready") return "Up";
+  return item.health_url ? "No check yet" : "No endpoint";
 }
 
 function ProjectInspector({ item, navigate }: { item: ReadinessItem; navigate: (page: string) => void }) {
@@ -75,27 +73,6 @@ function ProjectInspector({ item, navigate }: { item: ReadinessItem; navigate: (
   );
 }
 
-function ProjectTrend({ projectId }: { projectId: string }) {
-  const [samples, setSamples] = useState<MetricRecord[]>();
-  const [error, fail] = useState("");
-  useEffect(() => {
-    const ctrl = new AbortController();
-    apiRequest<MetricRecord[]>("/api/monitoring/metrics?project_id=" + projectId, { signal: ctrl.signal })
-      .then((rows) => {
-        if (!ctrl.signal.aborted) setSamples(rows);
-      })
-      .catch(() => {
-        if (!ctrl.signal.aborted) fail("Could not load measurements. Open Live Monitoring to retry.");
-      });
-    return () => ctrl.abort();
-  }, [projectId]);
-  if (error || !samples?.length)
-    return (
-      <p role="status">{error || (samples ? "No measurements recorded yet." : "Loading measurements…")}</p>
-    );
-  return <Trend metrics={samples} />;
-}
-
 type Props = {
   dashboard: DashboardOverview | null;
   error: string | null;
@@ -108,11 +85,15 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
   const [query, search] = useState("");
   const [status, filter] = useState("");
   const [expanded, expand] = useState(false);
-  const [trendOpen, toggleTrend] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 20000);
+    return () => window.clearInterval(timer);
+  }, []);
   const rows = dashboard?.readiness ?? [];
   const matches = rows.filter(
     (p) =>
-      (!status || health(p) === status) &&
+      (!status || health(p, now) === status) &&
       [p.name, p.environment, p.health_url].some((v) =>
         v?.toLowerCase().includes(query.trim().toLowerCase()),
       ),
@@ -126,29 +107,8 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
     const offset = row.getBoundingClientRect().top - list.getBoundingClientRect().top;
     if (offset < 0 || offset + row.clientHeight > list.clientHeight) list.scrollTop += offset;
   }, [selected?.project_id, query, status]);
-  const counts = (s: string) => rows.filter((p) => health(p) === s).length;
-  const m = dashboard?.metrics;
-  const stats = [
-    ["Projects", rows.length, "Connected to IntelliDeploy", "Projects"],
-    [
-      "Passing checks",
-      counts("Passing"),
-      counts("Failed") + " failed · " + (counts("Unchecked") + counts("No endpoint")) + " unchecked",
-      "Live Monitoring",
-    ],
-    [
-      "Successful deploys",
-      m?.successful_deployments ?? 0,
-      (m?.failed_deployments ?? 0) + " failed · local records",
-      "Deployments",
-    ],
-    [
-      "Open incidents",
-      m?.active_incidents ?? 0,
-      (m?.open_alerts ?? 0) + " open monitoring alerts",
-      "Incident Management",
-    ],
-  ] as const;
+  const counts = (s: string) => rows.filter((p) => health(p, now) === s).length;
+  const failures = rows.filter(item => health(item, now) === "Down");
   return (
     <div className="dashboard-content overview">
       {error && (
@@ -158,25 +118,13 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
         </section>
       )}
       {!dashboard && !error && (
-        <div role="status" aria-label="Loading overview">
+        <div role="status"><p>Loading project health…</p>
           <div className="skeleton metric-skeleton" />
           <div className="skeleton chart-skeleton" />
         </div>
       )}
       {dashboard && (
         <>
-          <section className="portfolio-stats" aria-label="All connected projects">
-            {stats.map(([title, n, detail, page]) => (
-              <button key={title} onClick={() => { if (selected) selectProject(selected.project_id); onNavigate(page); }}>
-                <span>
-                  {title}
-                  <ChevronRight size={15} />
-                </span>
-                <strong>{n}</strong>
-                <small>{detail}</small>
-              </button>
-            ))}
-          </section>
           <section className="panel project-health">
             <div className="panel-heading">
               <div>
@@ -199,7 +147,7 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
                   </label>
                   <select aria-label="Health status" value={status} onChange={(e) => filter(e.target.value)}>
                     <option value="">All checks</option>
-                    {["Passing", "Failed", "Unchecked", "No endpoint"].map((s) => (
+                    {["Up", "Down", "Last check stale", "No check yet", "No endpoint"].map((s) => (
                       <option key={s} value={s}>
                         {s} ({counts(s)})
                       </option>
@@ -230,11 +178,11 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
                           <FolderGit2 size={17} />
                           <span>
                             <strong>{item.name}</strong>
-                            <small>{item.environment}</small>
+                            <small>{item.last_probe ? when(item.last_probe) : item.environment}</small>
                           </span>
                         </span>
-                        <span className="health-state" data-state={health(item)}>
-                          {health(item)}
+                        <span className="health-state" data-state={health(item, now)}>
+                          {health(item, now)}
                         </span>
                         <span className="latency">
                           {item.latency_ms == null ? "—" : Math.round(item.latency_ms) + " ms"}
@@ -279,21 +227,23 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
                 )}
               </div>
             )}
-            {selected && (
-              <details
-                className="overview-trend"
-                open={trendOpen}
-                onToggle={(e) => toggleTrend(e.currentTarget.open)}
-              >
-                <summary>Measurement trends · {selected.name}</summary>
-                {trendOpen && <ProjectTrend key={selected.project_id} projectId={selected.project_id} />}
-              </details>
-            )}
           </section>
-          <div className="overview-bottom">
+          <section className="panel">
+            <div className="panel-heading"><h2>Failures needing attention</h2></div>
+            {failures.map(item => <button className="refresh-button" key={item.project_id} onClick={() => {
+              selectProject(item.project_id); onNavigate("Live Monitoring");
+            }}>{item.name} · Down · Open monitoring</button>)}
+            {!!dashboard.attention?.length && <ul>{dashboard.attention.map((issue, index) => <li key={index}>
+              <button className="text-button" onClick={() => { selectProject(issue.project_id);
+                onNavigate(issue.kind === "incident" ? "Incident Management" : "Live Monitoring"); }}>
+                {issue.severity} &middot; {rows.find(p => p.project_id === issue.project_id)?.name} &middot; {issue.title}
+              </button> <time dateTime={issue.time}>{when(issue.time)}</time>
+            </li>)}</ul>}
+            {!failures.length && !dashboard.metrics.active_incidents && !dashboard.metrics.open_alerts && <p>No current failures reported.</p>}
+          </section>
             <section className="panel feed">
               <div className="panel-heading">
-                <h2>Recent activity</h2>
+                <h2>Recent changes</h2>
                 {dashboard.recent_activity.length > 4 && (
                   <button className="text-button" aria-expanded={expanded} onClick={() => expand(!expanded)}>
                     {expanded ? "Show fewer" : "Show all " + dashboard.recent_activity.length}
@@ -306,7 +256,7 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
                     <li key={event.id}>
                       {event.kind === "pipeline" ? <GitBranch size={17} /> : <Webhook size={17} />}
                       <div>
-                        <strong>{event.title}</strong>
+                        <button className="text-button" onClick={() => { if (event.project_id) selectProject(event.project_id); onNavigate(event.kind === "pipeline" ? "CI/CD Pipelines" : "Projects"); }}>{event.title}</button>
                         <small>{event.detail}</small>
                       </div>
                       <span className={"status-pill " + event.status}>{event.status}</span>
@@ -318,34 +268,6 @@ export function OverviewSection({ dashboard, error, onRetry, onNavigate, project
                 <p>New pipeline runs and GitHub webhook deliveries will appear here.</p>
               )}
             </section>
-            <section className="panel service-list">
-              <h2>Workspace services</h2>
-              {(["api", "database"] as const).map((k) => (
-                <div key={k}>
-                  <span>{k === "api" ? "API" : "Database"}</span>
-                  <span
-                    className={"health-state"}
-                    data-state={dashboard.services[k] === "ok" ? "Passing" : "Failed"}
-                  >
-                    {dashboard.services[k] === "ok" ? "Available" : "Unavailable"}
-                  </span>
-                </div>
-              ))}
-              <div>
-                <span>Telemetry</span>
-                <span>
-                  {dashboard.demo_data
-                    ? "Includes samples"
-                    : dashboard.services.monitoring === "active"
-                      ? "Data recorded"
-                      : "No data"}
-                </span>
-              </div>
-              <button className="text-button" onClick={() => onNavigate("Infrastructure")}>
-                <Activity size={16} /> View infrastructure
-              </button>
-            </section>
-          </div>
         </>
       )}
     </div>

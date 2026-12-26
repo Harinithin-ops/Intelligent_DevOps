@@ -598,14 +598,17 @@
   color: var(--muted);
   font-size: 13px;
 }
+.health-state[data-state="Up"],
 .health-state[data-state="Passing"],
 .project-inspector [data-status="ready"] svg {
   color: var(--accent);
 }
+.health-state[data-state="Down"],
 .health-state[data-state="Failed"],
 .project-inspector [data-status="failed"] svg {
   color: var(--danger);
 }
+.health-state[data-state="Last check stale"],
 .health-state[data-state="Unchecked"] {
   color: #935412;
 }

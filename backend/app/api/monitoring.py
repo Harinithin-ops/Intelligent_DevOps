@@ -1,19 +1,21 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+import secrets
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from sqlalchemy import desc, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.core.config import get_settings
 from app.models.auth import DockerFeed, User
-from app.models.devops import Alert, InfrastructureMetric
+from app.models.devops import Alert, InfrastructureMetric, WebsiteCheck
 from app.models.projects import Project
 from app.schemas.devops import MetricIngest
-from app.services.health_checks import evaluate_metric_alerts, probe_project_health
+from app.services.health_checks import evaluate_metric_alerts
+from app.services.website_monitor import check_website
 
 router = APIRouter(tags=["monitoring-and-infrastructure"])
 
@@ -99,9 +101,50 @@ async def run_health_probe(
     db: AsyncSession = Depends(get_db),
 ):
     try:
-        return await probe_project_health(db, project)
+        row = await check_website(db, project.id)
+        return {"healthy": row.healthy, "http_status": row.http_status,
+                "response_time_ms": row.response_time_ms, "recorded_at": row.checked_at}
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
+
+
+@router.post("/api/monitoring/scheduled")
+async def scheduled_checks(authorization: str = Header(""), db: AsyncSession = Depends(get_db)):
+    configured = get_settings().uptime_scheduler_secret
+    if len(configured) < 32 or not secrets.compare_digest(authorization, "Bearer " + configured):
+        raise HTTPException(401, "Scheduler authentication required.")
+    ids = (await db.scalars(select(Project.id).where(Project.health_url.is_not(None)))).all()
+    checked = skipped = 0
+    for project_id in ids:
+        try:
+            result = await check_website(db, project_id, scheduled=True)
+            if result is None:
+                skipped += 1
+            else:
+                checked += 1
+        except ValueError:
+            await db.rollback()
+            skipped += 1
+    return {"checked": checked, "skipped": skipped}
+
+
+@router.get("/api/monitoring/history/{project_id}")
+async def website_history(project_id: UUID, days: int = Query(1, ge=1, le=30),
+                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    if days not in (1, 7, 30):
+        raise HTTPException(422, "Choose 1, 7 or 30 days.")
+    await get_owned_project(project_id, user=user, db=db)
+    rows = (await db.scalars(select(WebsiteCheck).where(
+        WebsiteCheck.project_id == project_id,
+        WebsiteCheck.checked_at >= datetime.now(timezone.utc) - timedelta(days=days)
+    ).order_by(WebsiteCheck.checked_at))).all()
+    count = len(rows)
+    return {"days": days, "retention_days": 30,
+            "uptime_percent": round(100 * sum(r.healthy for r in rows) / count, 2) if count else None,
+            "average_ms": round(sum(r.response_time_ms for r in rows) / count, 2) if count else None,
+            "checks": [{"checked_at": r.checked_at, "http_status": r.http_status, "healthy": r.healthy,
+                        "response_time_ms": r.response_time_ms, "tls_expires_at": r.tls_expires_at,
+                        "error": r.error} for r in rows]}
 
 
 @router.get("/api/monitoring/alerts")

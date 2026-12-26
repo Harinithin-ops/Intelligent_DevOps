@@ -77,13 +77,12 @@ async def test_latest_http_result_and_complete_project_directory(test_client, mo
         })
         assert response.status_code == 201
         ids.append(response.json()["id"])
-    client = httpx.AsyncClient
     codes = iter([200, 404])
 
-    def fake_http(**kwargs):
-        return client(transport=httpx.MockTransport(lambda _: httpx.Response(next(codes))), **kwargs)
+    async def fake_http(url):
+        return next(codes), None
 
-    monkeypatch.setattr("app.services.health_checks.httpx.AsyncClient", fake_http)
+    monkeypatch.setattr("app.services.website_monitor.fetch_public", fake_http)
     for expected in [True, False]:
         check = await test_client.post(f"/api/monitoring/probe/{ids[0]}", headers=headers)
         assert check.json()["healthy"] is expected

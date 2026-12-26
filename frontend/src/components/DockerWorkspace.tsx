@@ -22,6 +22,12 @@ type Local = {
   state: string | null;
   image: string | null;
   size: string | null;
+  health?: string | null;
+  restarts?: number | null;
+  cpu_percent?: number | null;
+  memory_bytes?: number | null;
+  memory_limit_bytes?: number | null;
+  digest?: string | null;
 };
 type Change = {
   id: string;
@@ -311,6 +317,13 @@ function EngineInventory({ engine }: { engine: Feed<Local> }) {
               <small>
                 {r.image} · {r.short_id}
               </small>
+              <small>
+                Health · {r.health || "Not reported"} · Restarts · {r.restarts ?? "—"}
+              </small>
+              <small>
+                CPU · {r.cpu_percent == null ? "—" : r.cpu_percent.toFixed(1) + "%"} · Memory · {r.memory_bytes == null ? "—" : (r.memory_bytes / 1048576).toFixed(1) + " MiB"}
+                {r.memory_limit_bytes != null && " / " + (r.memory_limit_bytes / 1048576).toFixed(0) + " MiB"}
+              </small>
             </div>
             <State status={r.state || "unknown"} />
           </>
@@ -322,6 +335,7 @@ function EngineInventory({ engine }: { engine: Feed<Local> }) {
             <div>
               <strong>{r.name}</strong>
               <small>{r.short_id}</small>
+              {r.digest && <small className="image-digest">{r.digest}</small>}
             </div>
             <span>{r.size || "—"}</span>
           </>
@@ -552,7 +566,7 @@ export function DockerWorkspace() {
   }
   const engine = data?.engine;
   const expired = engine?.expires_at && Date.parse(engine.expires_at) <= checked;
-  const stale = engine?.synced_at && checked - Date.parse(engine.synced_at) > 150000;
+  const stale = engine?.synced_at && checked - Date.parse(engine.synced_at) >= 180000;
   return (
     <div className="dashboard-content ops docker-page">
       <section className="overview-intro">
@@ -653,8 +667,8 @@ export function DockerWorkspace() {
                   : !engine.synced_at
                     ? "Waiting for the first upload"
                     : stale
-                      ? "No recent upload"
-                      : "Recent snapshot received"}{" "}
+                      ? "Offline · three uploads missed"
+                      : "Online · recent snapshot received"}{" "}
                 ·{" "}
                 {engine.synced_at
                   ? "Last snapshot " + date(engine.synced_at)

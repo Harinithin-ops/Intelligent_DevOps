@@ -193,6 +193,11 @@ async def process_webhook_event(db: AsyncSession, event: WebhookEvent) -> Webhoo
                 for repo in repos:
                     if repo == repos[0] or event.event_type == "workflow_run":
                         await _sync_pipeline_or_deployment(db, event, repo)
+                    if event.event_type == "workflow_run" and (event.payload or {}).get("workflow_run", {}).get("id"):
+                        from app.models.projects import Project
+                        from app.services.delivery_timeline import put_run
+                        await db.scalar(select(Project.id).where(Project.id == repo.project_id).with_for_update())
+                        await put_run(db, repo.project_id, event.payload["workflow_run"], repo.id)
 
         event.status = meta["status"]
         event.processed_at = datetime.now(timezone.utc)

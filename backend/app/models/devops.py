@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, Uuid
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
 from sqlalchemy.orm import Mapped, Session, mapped_column, with_loader_criteria
 from sqlalchemy import event, func, select
 from app.models.projects import Repository
@@ -129,6 +129,38 @@ class Alert(Base):
     message: Mapped[str] = mapped_column(String(500))
     triggered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WebsiteCheck(Base):
+    __tablename__ = "website_checks"
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    target_url: Mapped[str] = mapped_column(String(500))
+    checked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, index=True)
+    http_status: Mapped[int | None] = mapped_column(Integer)
+    response_time_ms: Mapped[float] = mapped_column(Float)
+    tls_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    healthy: Mapped[bool] = mapped_column(Boolean)
+    error: Mapped[str | None] = mapped_column(String(100))
+
+
+class DeliveryEvent(Base):
+    __tablename__ = "delivery_events"
+
+    id: Mapped[UUID] = mapped_column(Uuid(), primary_key=True, default=uuid4)
+    project_id: Mapped[UUID] = mapped_column(Uuid(), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    repository_id: Mapped[UUID | None] = mapped_column(Uuid(), ForeignKey("repositories.id", ondelete="CASCADE"))
+    event_key: Mapped[str] = mapped_column(String(180))
+    stage: Mapped[str] = mapped_column(String(30))
+    commit_sha: Mapped[str | None] = mapped_column(String(64))
+    deployment_id: Mapped[str | None] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(30))
+    title: Mapped[str] = mapped_column(String(250))
+    url: Mapped[str | None] = mapped_column(String(500))
+    duration_seconds: Mapped[float | None] = mapped_column(Float)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    __table_args__ = (UniqueConstraint("project_id", "event_key", name="uq_delivery_event"),)
 
 
 class AnomalyEvent(Base):

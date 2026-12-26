@@ -1,0 +1,33 @@
+name: Website uptime
+
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: website-uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run website checks
+        env:
+          API_URL: ${{ secrets.UPTIME_API_URL }}
+          SCHEDULER_SECRET: ${{ secrets.UPTIME_SCHEDULER_SECRET }}
+        run: |
+          test -n "$API_URL" && test -n "$SCHEDULER_SECRET"
+          curl --fail --silent --show-error --max-time 540 \
+            -X POST -H "Authorization: Bearer $SCHEDULER_SECRET" "$API_URL/api/monitoring/scheduled"
+      - name: Synchronize delivery timelines
+        env:
+          API_URL: ${{ secrets.UPTIME_API_URL }}
+          SCHEDULER_SECRET: ${{ secrets.UPTIME_SCHEDULER_SECRET }}
+        run: |
+          curl --fail --silent --show-error --max-time 540 \
+            -X POST -H "Authorization: Bearer $SCHEDULER_SECRET" "$API_URL/api/delivery/scheduled"

@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Search } from "lucide-react";
-import { AreaChart, Area, Tooltip, XAxis, YAxis, CartesianGrid, ResponsiveContainer } from "recharts";
+import { LineChart, Line, Tooltip, XAxis, YAxis, CartesianGrid, ResponsiveContainer } from "recharts";
 import type { MetricRecord } from "@/types/api";
 
 export const when = (s: string) =>
@@ -176,11 +176,17 @@ export function Trend({ metrics }: { metrics: MetricRecord[] }) {
   const selected = available.find(([k]) => k === field) ?? available[0];
   if (!selected) return null;
   const [key, name, unit] = selected;
-  const points = samples
-    .filter((m) => m[key] != null)
-    .reverse()
-    .map((m) => ({ time: m.recorded_at, measurement: m[key]! }));
-  const values = points.map((p) => p.measurement);
+  const ordered = samples.map(m => ({ time: Date.parse(m.recorded_at), measurement: m[key] ?? null }))
+    .filter(p => Number.isFinite(p.time)).sort((a, b) => a.time - b.time);
+  const points = ordered.flatMap((point, index) => {
+    const previous = ordered[index - 1];
+    if (current === "http_probe" && previous && point.time - previous.time > 15 * 60000) {
+      return [{ time: previous.time + 5 * 60000, measurement: null }, point];
+    }
+    return [point];
+  });
+  const values = ordered.flatMap(p => p.measurement == null ? [] : [p.measurement]);
+  if (!values.length) return null;
   return (
     <section className="panel trend">
       <div className="panel-heading">
@@ -188,7 +194,7 @@ export function Trend({ metrics }: { metrics: MetricRecord[] }) {
           <h3>
             {name} trend ({unit.trim()})
           </h3>
-          <p>{points.length} readings · oldest to newest, evenly spaced</p>
+          <p>{values.length} readings &middot; {words(current)}</p>
         </div>
         <div className="inline-actions">
           <select aria-label="Data source" value={current} onChange={(e) => choose(e.target.value)}>
@@ -209,15 +215,10 @@ export function Trend({ metrics }: { metrics: MetricRecord[] }) {
       </div>
       <div className="chart-canvas">
         <ResponsiveContainer width="100%" height={178}>
-          <AreaChart data={points} margin={{ left: 0, right: 24, top: 12 }}>
-            <defs>
-              <linearGradient id="trend-fill" x1="0" y1="0" x2="0" y2="1">
-                <stop stopColor="#117661" stopOpacity={0.19} />
-                <stop offset="100%" stopColor="#117661" stopOpacity={0} />
-              </linearGradient>
-            </defs>
+          <LineChart data={points} margin={{ left: 0, right: 24, top: 12 }}>
             <CartesianGrid stroke="#e0e6e2" vertical={false} />
             <XAxis
+              type="number" scale="time" domain={["dataMin", "dataMax"]}
               dataKey="time"
               axisLine={false}
               tickLine={false}
@@ -228,7 +229,7 @@ export function Trend({ metrics }: { metrics: MetricRecord[] }) {
               }
             />
             <YAxis
-              domain={[0, unit === "%" ? 100 : "auto"]}
+              unit={unit.trim()} domain={[0, "auto"]}
               axisLine={false}
               tickLine={false}
               tick={{ fill: "#52645e", fontSize: 11 }}
@@ -241,25 +242,25 @@ export function Trend({ metrics }: { metrics: MetricRecord[] }) {
                 border: "1px solid #cbd6d0",
                 borderRadius: 7,
               }}
-              labelFormatter={(s) => when(String(s))}
+              labelFormatter={(s) => new Date(Number(s)).toLocaleString()}
               formatter={(n) => [value(Number(n), unit), name]}
             />
-            <Area
+            <Line
               isAnimationActive={false}
               type="linear"
               dataKey="measurement"
-              dot={points.length <= 12}
+              dot={{ r: 2 }}
               stroke="#107562"
               strokeWidth={2}
-              fill="url(#trend-fill)"
+              connectNulls={false}
             />
-          </AreaChart>
+          </LineChart>
         </ResponsiveContainer>
       </div>
       <div className="trend-values">
         <span>Low {value(Math.min(...values), unit)}</span>
         <span>Peak {value(Math.max(...values), unit)}</span>
-        <strong>Latest {value(values.at(-1), unit)}</strong>
+        <strong>Latest {value(ordered.at(-1)?.measurement, unit)}</strong>
       </div>
     </section>
   );

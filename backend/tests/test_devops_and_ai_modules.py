@@ -23,16 +23,12 @@ async def test_production_health_probe_requires_approval_and_stops_at_redirect(t
     probe_path = f"/api/monitoring/probe/{project.json()['id']}"
 
     requests = []
-    original_client = httpx.AsyncClient
 
-    def handle_probe(request):
-        requests.append(str(request.url))
-        return httpx.Response(302, headers={"Location": "https://status.example.com/elsewhere"})
+    async def handle_probe(url):
+        requests.append(url)
+        return 302, None
 
-    def probe_client(**kwargs):
-        return original_client(transport=httpx.MockTransport(handle_probe), **kwargs)
-
-    monkeypatch.setattr("app.services.health_checks.httpx.AsyncClient", probe_client)
+    monkeypatch.setattr("app.services.website_monitor.fetch_public", handle_probe)
     monkeypatch.setenv("APP_ENV", "production")
     monkeypatch.setenv("HEALTH_PROBE_ALLOWED_URLS", "")
     get_settings.cache_clear()
@@ -214,7 +210,7 @@ async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(
         headers=headers,
     )
     assert approve.status_code == 200
-    assert approve.json()["status"] == "executed"
+    assert approve.json()["status"] == "recorded"
 
     # Immediate re-evaluation blocked by cooldown
     eval2 = (

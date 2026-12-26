@@ -163,9 +163,9 @@ async def approve_recovery_action(
         raise HTTPException(status_code=409, detail=f"Action cannot be approved from state '{action.status}'")
 
     result_msg = await _apply_recovery_record(db, project, action.action_type)
-    action.status = "recorded" if action.action_type in {"restart_container", "scale_replicas"} else "executed"
+    action.status = "executed" if action.action_type == "create_incident" else "recorded"
     action.approved_by = user.email
-    action.executed_at = datetime.now(timezone.utc)
+    action.executed_at = datetime.now(timezone.utc) if action.status == "executed" else None
     action.result_message = result_msg
     db.add(
         AuditLog(

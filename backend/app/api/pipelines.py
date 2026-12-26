@@ -346,14 +346,13 @@ async def rollback_deployment(
     if previous is None:
         raise HTTPException(status_code=400, detail="No previous successful deployment available for rollback")
 
-    target.status = "rolled_back"
     restored = Deployment(
         project_id=project.id,
         version=previous.version,
         commit_sha=previous.commit_sha,
         strategy="rollback",
         traffic_percent=100,
-        status="succeeded",
+        status="recorded",
         health_status="unknown",
         previous_deployment_id=target.id,
         deployed_by=user.email,

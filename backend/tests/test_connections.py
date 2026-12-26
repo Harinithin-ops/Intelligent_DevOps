@@ -93,3 +93,33 @@ async def test_desktop_card_uses_real_uploads_and_key_expiry(test_client):
         row.expires_at = utcnow() - timedelta(seconds=1)
         await db.commit()
     assert (await test_client.get("/api/connections/engine")).json()["status"] == "expired"
+
+
+@pytest.mark.asyncio
+async def test_engine_metrics_offline_rotation_and_revocation(test_client):
+    headers = {"X-CSRF-Token": await register_and_get_csrf(test_client, "metrics@example.com")}
+    pair = "/api/docker/engine/pair"
+    upload = "/api/docker/engine/snapshot"
+    key = (await test_client.post(pair, headers=headers)).json()["token"]
+    digest = "sha256:" + "a" * 64
+    snapshot = {"version": "27", "records": [
+        {"id": "a" * 64, "kind": "container", "name": "test", "image": "example:v1",
+         "state": "exited", "health": "none", "restarts": 2, "cpu_percent": 0,
+         "memory_bytes": 1024, "memory_limit_bytes": 4096},
+        {"id": "b" * 64, "kind": "image", "name": "example:v1", "digest": digest},
+    ]}
+    agent = {"Authorization": "Bearer " + key}
+    assert (await test_client.post(upload, headers=agent, json=snapshot)).is_success
+    feed = (await test_client.get("/api/docker")).json()["engine"]
+    assert feed["online"] and feed["records"][0]["restarts"] == 2
+    assert feed["records"][1]["digest"] == digest
+    async with database.SessionLocal() as db:
+        row = await db.scalar(select(DockerFeed))
+        row.synced_at = utcnow() - timedelta(seconds=181)
+        await db.commit()
+    assert not (await test_client.get("/api/docker")).json()["engine"]["online"]
+    replacement = (await test_client.post(pair, headers=headers)).json()["token"]
+    assert (await test_client.post(upload, headers=agent, json=snapshot)).status_code == 401
+    assert (await test_client.post(upload, headers={"Authorization": "Bearer " + replacement}, json=snapshot)).is_success
+    await test_client.delete("/api/docker/engine", headers=headers)
+    assert (await test_client.post(upload, headers={"Authorization": "Bearer " + replacement}, json=snapshot)).status_code == 401

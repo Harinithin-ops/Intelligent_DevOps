@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     auth_lockout_seconds: int = Field(default=300, ge=30, le=86400, alias="AUTH_LOCKOUT_SECONDS")
     auto_run_migrations: bool = Field(default=True, alias="AUTO_RUN_MIGRATIONS")
     health_probe_allowed_urls: str = Field(default="", alias="HEALTH_PROBE_ALLOWED_URLS")
+    uptime_scheduler_secret: str = Field(default="", alias="UPTIME_SCHEDULER_SECRET", repr=False)
     enable_docker_inspection: bool = Field(default=False, alias="ENABLE_DOCKER_INSPECTION")
     docker_api_url: str = Field(default="", alias="DOCKER_API_URL")
     llm_api_key: str = Field(default="", alias="LLM_API_KEY")

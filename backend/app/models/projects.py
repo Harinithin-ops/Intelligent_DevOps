@@ -15,6 +15,7 @@ def utcnow() -> datetime:
 
 class Project(Base):
     __tablename__ = "projects"
+    delivery_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     owner_id: Mapped[UUID | None] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=True, index=True)

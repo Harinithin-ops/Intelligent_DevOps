@@ -40,6 +40,12 @@ class EngineRecord(BaseModel):
     image: str | None = Field(None, max_length=350, pattern=r"^[a-zA-Z0-9_./:@<>-]+$")
     state: Literal["running", "paused", "restarting", "created", "exited", "dead", "removing"] | None = None
     size: str | None = Field(None, max_length=32, pattern=r"^[0-9.]+[ ]?[a-zA-Z]+$")
+    health: Literal["healthy", "unhealthy", "starting", "none"] | None = None
+    restarts: int | None = Field(None, ge=0)
+    cpu_percent: float | None = Field(None, ge=0, le=100000, allow_inf_nan=False)
+    memory_bytes: int | None = Field(None, ge=0)
+    memory_limit_bytes: int | None = Field(None, ge=0)
+    digest: str | None = Field(None, pattern=r"^sha256:[a-f0-9]{64}$")
 
 
 class EngineSnapshot(BaseModel):
@@ -55,7 +61,8 @@ def as_utc(value: datetime | None):
 def describe(feed: DockerFeed | None):
     if not feed:
         return None
-    return {"account": feed.account, "namespace": feed.namespace,
+    online = bool(feed.synced_at and utcnow() - as_utc(feed.synced_at) <= timedelta(seconds=180))
+    return {"online": online if feed.source == "engine" else None, "account": feed.account, "namespace": feed.namespace,
             "repository_count": feed.repository_count, "authenticated": bool(feed.encrypted_token), "expires_at": as_utc(feed.expires_at),
             "synced_at": as_utc(feed.synced_at), "records": feed.records, "changes": feed.changes}
 
