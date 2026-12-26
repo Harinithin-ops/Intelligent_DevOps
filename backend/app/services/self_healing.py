@@ -48,7 +48,9 @@ async def evaluate_recovery(
     recent_actions = (
         await db.execute(
             select(RecoveryAction)
-            .where(RecoveryAction.policy_id == policy.id)
+            .where(RecoveryAction.policy_id == policy.id, RecoveryAction.status.in_(
+                ["executed", "recorded", "pending_approval"]
+            ))
             .order_by(desc(RecoveryAction.created_at))
             .limit(20)
         )
@@ -77,7 +79,7 @@ async def evaluate_recovery(
     executed_last_hour = [
         a
         for a in recent_actions
-        if a.status == "executed"
+        if a.status in {"executed", "recorded"}
         and (a.created_at if a.created_at.tzinfo else a.created_at.replace(tzinfo=timezone.utc)) >= window_start
     ]
     if len(executed_last_hour) >= policy.max_retries:
@@ -127,12 +129,13 @@ async def evaluate_recovery(
         return {"decision": "pending_approval", "action": action}
 
     # Execute safe, policy-approved low-risk recovery record
+    status = "recorded" if policy.action_type in {"restart_container", "scale_replicas"} else "executed"
     result_msg = await _apply_recovery_record(db, project, policy.action_type)
     action = RecoveryAction(
         project_id=project.id,
         policy_id=policy.id,
         action_type=policy.action_type,
-        status="executed",
+        status=status,
         reason=reason,
         requires_approval=False,
         approved_by="policy:auto",
@@ -142,15 +145,15 @@ async def evaluate_recovery(
     db.add(action)
     db.add(
         AuditLog(
-            action="recovery.executed",
+            action=f"recovery.{status}",
             resource_type="project",
             resource_id=str(project.id),
-            detail=f"Auto-executed '{policy.action_type}' for {project.name}",
+            detail=f"Automatically {status} '{policy.action_type}' for {project.name}",
         )
     )
     await db.commit()
     await db.refresh(action)
-    return {"decision": "executed", "action": action}
+    return {"decision": status, "action": action}
 
 
 async def _apply_recovery_record(db: AsyncSession, project: Project, action_type: str) -> str:
@@ -158,7 +161,7 @@ async def _apply_recovery_record(db: AsyncSession, project: Project, action_type
         deployments = (
             await db.execute(
                 select(Deployment)
-                .where(Deployment.project_id == project.id)
+                .where(Deployment.project_id == project.id, Deployment.status == "succeeded")
                 .order_by(desc(Deployment.created_at))
                 .limit(2)
             )
@@ -174,12 +177,12 @@ async def _apply_recovery_record(db: AsyncSession, project: Project, action_type
                 strategy="rollback",
                 traffic_percent=100,
                 status="succeeded",
-                health_status="healthy",
+                health_status="unknown",
                 previous_deployment_id=latest.id,
                 deployed_by="self-healing-engine",
             )
             db.add(rollback)
-            return f"Rolled back deployment {latest.version} to previous version {previous.version}."
+            return f"Recorded local rollback of deployment {latest.version} to previous version {previous.version}."
         return "No previous deployment found to roll back."
     if action_type == "create_incident":
         db.add(
@@ -192,4 +195,4 @@ async def _apply_recovery_record(db: AsyncSession, project: Project, action_type
             )
         )
         return "Opened incident record for operator triage."
-    return f"Recorded controlled recovery execution '{action_type}' for {project.name}."
+    return f"Recorded {action_type} request for {project.name}. No infrastructure command was sent."

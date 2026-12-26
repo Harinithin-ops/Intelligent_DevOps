@@ -14,3 +14,7 @@ dist/
 
 .vercel
 .env*
+# Generated previews and installed skills (reproducible via skills-lock.json)
+.taste-skill/
+.agents/skills/design-taste-frontend/
+.agents/skills/taste-copywriting/

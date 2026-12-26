@@ -15,6 +15,7 @@ export function ProjectsSection({
   onChangePage,
   onRefreshProjects,
   onRefreshDashboard,
+  onOpenReports,
 }: {
   projects: Project[];
   error: string | null;
@@ -24,6 +25,7 @@ export function ProjectsSection({
   onChangePage: (offset: number) => void;
   onRefreshProjects: () => Promise<void>;
   onRefreshDashboard: () => Promise<void>;
+  onOpenReports: () => void;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -196,14 +198,16 @@ export function ProjectsSection({
     <div className="dashboard-content">
       <section className="overview-intro">
         <div>
-          <p className="section-kicker">Repository management</p>
-          <h2>Your projects</h2>
-          <p>Register projects, configure health endpoints, attach GitHub repositories, and inspect webhook deliveries.</p>
+          <h2>{totalProjects} connected {totalProjects===1?"project":"projects"}</h2>
+          <p>Import a project from GitHub or Vercel, or enter the details yourself.</p>
         </div>
+        <div className="inline-actions">
+        <button className="refresh-button ts-button" onClick={onOpenReports}>Import project</button>
         <button className="refresh-button" onClick={() => void Promise.all([onRefreshProjects(), loadEvents()])}>
           <RefreshCw size={14} />
           Refresh list
         </button>
+        </div>
       </section>
 
       {error && (
@@ -221,8 +225,9 @@ export function ProjectsSection({
       )}
       {notice && <section className="notice-banner">{notice}</section>}
 
-      <form className="panel project-create" onSubmit={createProject}>
-        <h2>New project</h2>
+      <details className="panel project-create">
+        <summary>Create a project manually</summary>
+        <form onSubmit={createProject}>
         <div className="project-fields-extended">
           <label>
             Project name
@@ -234,7 +239,7 @@ export function ProjectsSection({
           </label>
           <label>
             Health URL (optional)
-            <input type="url" value={healthUrl} onChange={(e) => setHealthUrl(e.target.value)} placeholder="https://kavithahotel.vercel.app/" maxLength={500} />
+            <input type="url" value={healthUrl} onChange={(e) => setHealthUrl(e.target.value)} placeholder="https://example.com/health" maxLength={500} />
           </label>
           <label>
             Environment
@@ -248,13 +253,14 @@ export function ProjectsSection({
             {busy ? "Saving..." : "Create project"}
           </button>
         </div>
-      </form>
+        </form>
+      </details>
 
       {projects.length === 0 ? (loadError ? null : (
         <section className="panel projects-empty">
           <FolderGit2 size={24} />
           <h2>No projects yet</h2>
-          <p>No IntelliDeploy projects are registered to this account. GitHub repositories do not appear automatically after signing in; connect the GitHub App in Settings, then link repositories to a project.</p>
+          <p>Choose Import project to connect an existing repository or Vercel project.</p>
         </section>
       )) : (
         <div className="projects-list">
@@ -275,11 +281,11 @@ export function ProjectsSection({
                   <div>
                     <h2>{p.name}</h2>
                     {p.vercel_project_id && <p className="mono-sub">Vercel connected</p>}
-                    <p>{p.description || "No description"} · env: {p.environment}</p>
+                    <p>{p.environment}{p.description && " · "+p.description}</p>
                     {p.health_url && <p className="mono-sub">Website · <a href={p.health_url} target="_blank" rel="noreferrer">{p.health_url}</a></p>}
                   </div>
                   <div className="inline-actions">
-                    <span className="data-badge">{p.repositories.length} repositories</span>
+                    <span className="data-badge">{p.repositories.length} {p.repositories.length===1?"repository":"repositories"}</span>
                     <button
                       type="button"
                       className="icon-button"

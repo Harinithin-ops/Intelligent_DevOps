@@ -44,6 +44,8 @@ export default function Home() {
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
+  const [projectId, selectProject] = useState("");
+  const [searchRequest, requestSearch] = useState(0);
   const [filter, setFilter] = useState("");
   const groups = navigation.map(group => ({
     title: group.title,
@@ -51,8 +53,15 @@ export default function Home() {
   })).filter(group => group.items.length);
 
   useEffect(() => {
+    if (!searchRequest) return;
+    const frame = requestAnimationFrame(() => document.getElementById("section-search")?.focus());
+    return () => cancelAnimationFrame(frame);
+  }, [searchRequest]);
+
+  useEffect(() => {
     function shortcuts(event: KeyboardEvent) {
       if (event.key === "Escape") {
+        if (mobileOpen) document.getElementById("open-navigation")?.focus();
         setMobileOpen(false);
         setFilter("");
       }
@@ -60,12 +69,12 @@ export default function Home() {
         event.preventDefault();
         setCollapsed(false);
         setMobileOpen(window.matchMedia("(max-width: 760px)").matches);
-        requestAnimationFrame(() => document.getElementById("section-search")?.focus());
+        requestSearch(previous => previous + 1);
       }
     }
     window.addEventListener("keydown", shortcuts);
     return () => window.removeEventListener("keydown", shortcuts);
-  }, [user]);
+  }, [user, mobileOpen]);
   const [refreshing, setRefreshing] = useState(false);
   const [checkingSession, setCheckingSession] = useState(true);
   const [submittingAuth, setSubmittingAuth] = useState(false);
@@ -218,6 +227,7 @@ export default function Home() {
       return;
     }
     setUser(null);
+    selectProject("");
     setDashboard(null);
     setProjects([]);
     setTotalProjects(0);
@@ -398,19 +408,21 @@ export default function Home() {
       <main className="workspace">
         <header className="workspace-header">
           <div className="title-group">
-            <button className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation">
+            <button id="open-navigation" className="icon-button menu-button" aria-expanded={mobileOpen} onClick={() => setMobileOpen(true)} aria-label="Open navigation">
               <Menu size={20} />
             </button>
             <div>
-              <h1>{active}</h1>
+              <span className="section-parent">{navigation.find(group => group.items.some(([name]) => name === active))?.title ?? "Account"}</span>
+              <h1 className="ts-title">{active}</h1>
             </div>
           </div>
           <div className="header-actions">
             <button className="refresh-button" onClick={() => void signOut()}>
               Sign out
             </button>
-            <button className="icon-button" aria-label="Notifications" onClick={() => chooseSection("Incident Management")}>
+            <button className="icon-button incident-link" title="Open incident management" aria-label="Open incident management" onClick={() => chooseSection("Incident Management")}>
               <Bell size={18} strokeWidth={1.7} />
+              {!!dashboard?.metrics.active_incidents && <span>{dashboard.metrics.active_incidents}</span>}
             </button>
             {active === "Overview" && <button className="refresh-button" aria-label="Refresh overview" onClick={() => void loadDashboard()} disabled={refreshing}>
               <RefreshCw size={15} className={refreshing ? "spin" : ""} />
@@ -425,6 +437,8 @@ export default function Home() {
             error={error}
             onRetry={() => void loadDashboard()}
             onNavigate={chooseSection}
+            projectId={projectId}
+            selectProject={selectProject}
           />
         ) : active === "Project reports" ? (
           <ProjectReports connected={!!user.github_connected} onConnected={async () => {
@@ -433,6 +447,7 @@ export default function Home() {
           }}/>
         ) : active === "Projects" ? (
           <ProjectsSection
+            onOpenReports={() => chooseSection("Project reports")}
             projects={projects}
             error={projectError}
             totalProjects={totalProjects}
@@ -447,9 +462,9 @@ export default function Home() {
           />
         ) : (
           <OperationsSection
-            key={active}
             section={active}
-            projects={projects}
+            projectId={projectId}
+            selectProject={selectProject}
             user={user}
             onRefreshDashboard={loadDashboard}
           />

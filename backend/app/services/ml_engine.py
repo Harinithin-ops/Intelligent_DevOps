@@ -99,14 +99,14 @@ def _score_pure_python(train_rows: list[list[float]], sample_vec: list[float]) -
     """Pure-Python multivariate robust z-score fallback when native numpy/sklearn DLLs are blocked."""
     max_z = 0.0
     total_sq = 0.0
-    for idx in range(len(FEATURE_NAMES)):
+    for idx in range(len(sample_vec)):
         col = [row[idx] for row in train_rows]
         mean = statistics.fmean(col)
         stdev = statistics.pstdev(col) or 1.0
         z = abs(sample_vec[idx] - mean) / max(stdev, 1.0)
         max_z = max(max_z, z)
         total_sq += z * z
-    rms_z = math.sqrt(total_sq / len(FEATURE_NAMES))
+    rms_z = math.sqrt(total_sq / len(sample_vec))
     is_anomalous = max_z >= 3.2 or rms_z >= 2.2
     score = round(0.25 - (rms_z * 0.12), 4)
     return ("anomalous" if is_anomalous else "normal"), score, "pure-python-robust-zscore"
@@ -149,17 +149,23 @@ async def run_anomaly_detection(
     db: AsyncSession,
     project: Project,
     current_sample: dict[str, Any],
+    observed: InfrastructureMetric | None = None,
 ) -> AnomalyEvent:
     """Run IsolationForest anomaly detection over infrastructure metrics."""
+    query = select(InfrastructureMetric).where(InfrastructureMetric.project_id == project.id)
+    if observed is not None:
+        query = query.where(InfrastructureMetric.source == observed.source,
+                            InfrastructureMetric.recorded_at < observed.recorded_at)
     history_rows = (
         await db.execute(
-            select(InfrastructureMetric)
-            .where(InfrastructureMetric.project_id == project.id)
+            query
             .order_by(desc(InfrastructureMetric.recorded_at))
             .limit(200)
         )
     ).scalars().all()
 
+    features = [key for key in FEATURE_NAMES if current_sample.get(key) is not None]
+    history_rows = [r for r in history_rows if all(getattr(r, key) is not None for key in features)]
     using_baseline = len(history_rows) < 12
     train_rows = (
         _baseline_rows()
@@ -181,6 +187,9 @@ async def run_anomaly_detection(
     )
 
     sample_vec = _metric_to_vector(current_sample)
+    indexes = [FEATURE_NAMES.index(k) for k in features]
+    train_rows = [[row[i] for i in indexes] for row in train_rows]
+    sample_vec = [sample_vec[i] for i in indexes]
     scored = _score_with_sklearn(train_rows, sample_vec) or _score_pure_python(train_rows, sample_vec)
     status, anomaly_score, engine_used = scored
 
@@ -212,6 +221,8 @@ async def run_anomaly_detection(
             **{k: current_sample.get(k) for k in FEATURE_NAMES},
             "training_basis": "baseline_fallback" if using_baseline else "project_history",
             "engine": engine_used,
+            "source": observed.source if observed else "supplied values",
+            "recorded_at": observed.recorded_at.isoformat() if observed else None,
         },
         detected_at=datetime.now(timezone.utc),
     )
@@ -227,11 +238,12 @@ async def run_failure_prediction(db: AsyncSession, project: Project) -> list[Pre
         await db.execute(
             select(InfrastructureMetric)
             .where(InfrastructureMetric.project_id == project.id)
-            .order_by(InfrastructureMetric.recorded_at.asc())
+            .order_by(InfrastructureMetric.recorded_at.desc())
             .limit(120)
         )
     ).scalars().all()
 
+    rows = list(reversed(rows))
     if len(rows) < 4:
         return []
 
@@ -243,7 +255,11 @@ async def run_failure_prediction(db: AsyncSession, project: Project) -> list[Pre
     ]
 
     for field, danger_threshold, summary_prefix, action in targets:
-        points = [(idx, float(getattr(r, field))) for idx, r in enumerate(rows) if getattr(r, field) is not None]
+        observations = [r for r in rows if getattr(r, field) is not None]
+        if not observations:
+            continue
+        source = observations[-1].source
+        points = list(enumerate(float(getattr(r, field)) for r in observations if r.source == source))
         if len(points) < 4:
             continue
 
@@ -253,16 +269,16 @@ async def run_failure_prediction(db: AsyncSession, project: Project) -> list[Pre
         if slope > 0.5 and latest > danger_threshold * 0.5:
             steps_to_threshold = max(1.0, (danger_threshold - latest) / slope)
             risk = "high" if steps_to_threshold <= 10 or latest >= danger_threshold * 0.85 else "medium"
-            window = f"~{int(round(steps_to_threshold))} polling intervals"
+            window = "Threshold reached" if latest >= danger_threshold else f"~{int(round(steps_to_threshold))} samples"
             pred = Prediction(
                 project_id=project.id,
                 metric_name=field,
                 risk_level=risk,
                 forecast_window=window,
-                prediction_summary=f"{summary_prefix}: {field} trending upward (+{slope:.2f}/interval, latest {latest:.1f}).",
-                contributing_metrics={"latest": latest, "slope_per_interval": round(slope, 3), "samples": len(points)},
+                prediction_summary=f"{summary_prefix} · {source} (+{slope:.2f} per sample, latest {latest:.1f}).",
+                contributing_metrics={"source": source, "latest": latest, "slope_per_interval": round(slope, 3), "samples": len(points)},
                 recommended_action=action,
-                confidence=round(max(0.35, r2), 2),
+                confidence=round(r2, 2),
             )
             db.add(pred)
             created.append(pred)
@@ -372,17 +388,19 @@ async def answer_devops_question(
             )
         if failed_runs:
             findings.append(
-                f"Latest failed pipeline run on branch '{failed_runs[0].branch}' (tests: {failed_runs[0].test_status}, security: {failed_runs[0].security_status})."
+                f"Latest failed pipeline run on branch '{failed_runs[0].branch}'."
             )
     if ("cpu" in q or "memory" in q or "slow" in q or "latency" in q or "health" in q) and latest_metrics:
         m = latest_metrics[0]
+        def measured(value, unit):
+            return f"{value}{unit}" if value is not None else "unavailable"
         findings.append(
-            f"Latest recorded telemetry ({m.source}): CPU={m.cpu_percent}%, Memory={m.memory_percent}%, Latency={m.response_time_ms} ms, ErrorRate={m.error_rate}%."
+            f"Latest recorded telemetry ({m.source}): CPU={measured(m.cpu_percent, '%')}, Memory={measured(m.memory_percent, '%')}, Latency={measured(m.response_time_ms, ' ms')}, Error rate={measured(m.error_rate, '%')}."
         )
     if recent_anomalies:
         findings.append(f"Recent ML anomaly: {recent_anomalies[0].explanation}")
-    if recent_scans and any(not s.policy_passed for s in recent_scans):
-        blocked = next(s for s in recent_scans if not s.policy_passed)
+    if recent_scans and not recent_scans[0].policy_passed:
+        blocked = recent_scans[0]
         findings.append(
             f"Security policy gate blocked target '{blocked.target}' ({blocked.critical_count} critical, {blocked.high_count} high)."
         )
@@ -393,7 +411,7 @@ async def answer_devops_question(
 
     if not findings:
         answer = (
-            "No failures, open alerts, open incidents, or anomalous telemetry are currently recorded in IntelliDeploy for your projects. "
+            "No matching evidence found in the recent records for this question. "
             "Check the Live Monitoring or CI/CD Pipelines tabs if you need to run a fresh health probe or trigger a pipeline."
         )
     else:

@@ -8,10 +8,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.models.auth import User
-from app.models.devops import AnomalyEvent, Prediction
+from app.models.devops import AnomalyEvent, Prediction, InfrastructureMetric
 from app.models.projects import Project
 from app.schemas.devops import AnomalyAnalyzeRequest, AssistantQuery
 from app.services.ml_engine import (
+    FEATURE_NAMES,
     answer_devops_question,
     run_anomaly_detection,
     run_failure_prediction,
@@ -55,6 +56,20 @@ async def list_anomalies(
         }
         for a in rows
     ]
+
+
+@router.post("/analyze/latest/{project_id}", status_code=201, dependencies=[Depends(require_csrf)])
+async def analyze_latest(project: Project = Depends(get_owned_project), db: AsyncSession = Depends(get_db)):
+    metric = await db.scalar(select(InfrastructureMetric).where(
+        InfrastructureMetric.project_id == project.id
+    ).order_by(InfrastructureMetric.recorded_at.desc()).limit(1))
+    if metric is None:
+        raise HTTPException(422, "Record telemetry for this project first.")
+    sample = {key: getattr(metric, key) for key in FEATURE_NAMES}
+    if not any(value is not None for key, value in sample.items() if key != "restart_count") and not metric.restart_count:
+        raise HTTPException(422, "The latest sample contains no measurements.")
+    event = await run_anomaly_detection(db, project, sample, observed=metric)
+    return {"status": event.status, "explanation": event.explanation}
 
 
 @router.post("/analyze", status_code=201, dependencies=[Depends(require_csrf)])

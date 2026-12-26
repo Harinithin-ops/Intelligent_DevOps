@@ -128,7 +128,7 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
         conclusion = run_data.get("conclusion")
         status = "running" if run_data.get("status") == "in_progress" else "queued"
         if conclusion:
-            status = "success" if conclusion == "success" else "failed"
+            status = {"failure": "failed", "timed_out": "failed"}.get(conclusion, conclusion)
         if run is None:
             run = PipelineRun(pipeline_id=pipeline.id, project_id=repo.project_id,
                               branch=branch, github_url=url, trigger_source="github_webhook")
@@ -151,7 +151,7 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
         dep = payload.get("deployment") or {}
         state = str(ds.get("state") or "pending")
         mapped_status = "succeeded" if state == "success" else ("failed" if state in {"failure", "error"} else "in_progress")
-        health_status = "healthy" if state == "success" else ("unhealthy" if state in {"failure", "error"} else "unknown")
+        health_status = "unknown"
         db.add(
             Deployment(
                 project_id=repo.project_id,

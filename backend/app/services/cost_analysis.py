@@ -51,6 +51,7 @@ async def generate_cost_estimate(
             "ESTIMATE: No CPU/memory utilization metrics recorded yet; sizing recommendations require live infrastructure telemetry."
         )
 
+    recommendations.insert(0, f"{allocated_vcpu:g} vCPU · {allocated_memory_gb:g} GB RAM · {len(cpu_vals)} CPU and {len(mem_vals)} memory samples")
     report = CostReport(
         project_id=project.id,
         environment=environment,

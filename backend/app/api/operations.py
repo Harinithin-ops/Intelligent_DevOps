@@ -11,6 +11,7 @@ from app.api.deps import get_current_user, get_db, get_owned_project, require_cs
 from app.models.auth import AuditLog, User
 from app.models.devops import (
     CostReport,
+    Deployment,
     Incident,
     RecoveryAction,
     RecoveryPolicy,
@@ -33,16 +34,20 @@ from app.services.self_healing import _apply_recovery_record, evaluate_recovery
 router = APIRouter(tags=["operations"])
 
 
-async def _owned_ids(db: AsyncSession, user: User) -> list[UUID]:
+async def _owned_ids(db: AsyncSession, user: User, project_id: UUID | None) -> list[UUID]:
+    if project_id is not None:
+        await get_owned_project(project_id, user=user, db=db)
+        return [project_id]
     return list((await db.execute(select(Project.id).where(Project.owner_id == user.id))).scalars().all())
 
 
 @router.get("/api/recovery/policies")
 async def list_recovery_policies(
+    project_id: UUID | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_ids(db, user)
+    owned = await _owned_ids(db, user, project_id)
     if not owned:
         return []
     rows = (
@@ -91,18 +96,19 @@ async def create_recovery_policy(
 
 @router.get("/api/recovery/actions")
 async def list_recovery_actions(
+    project_id: UUID | None = None,
     limit: int = Query(default=25, ge=1, le=100),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_ids(db, user)
+    owned = await _owned_ids(db, user, project_id)
     if not owned:
         return []
     rows = (
         await db.execute(
             select(RecoveryAction)
             .where(RecoveryAction.project_id.in_(owned))
-            .order_by(desc(RecoveryAction.created_at))
+            .order_by(RecoveryAction.status != "pending_approval", desc(RecoveryAction.created_at))
             .limit(limit)
         )
     ).scalars().all()
@@ -157,7 +163,7 @@ async def approve_recovery_action(
         raise HTTPException(status_code=409, detail=f"Action cannot be approved from state '{action.status}'")
 
     result_msg = await _apply_recovery_record(db, project, action.action_type)
-    action.status = "executed"
+    action.status = "recorded" if action.action_type in {"restart_container", "scale_replicas"} else "executed"
     action.approved_by = user.email
     action.executed_at = datetime.now(timezone.utc)
     action.result_message = result_msg
@@ -167,7 +173,7 @@ async def approve_recovery_action(
             action="recovery.approved",
             resource_type="recovery_action",
             resource_id=str(action.id),
-            detail=f"Approved and executed '{action.action_type}'",
+            detail=f"Approved and {action.status} '{action.action_type}'",
         )
     )
     await db.commit()
@@ -176,10 +182,11 @@ async def approve_recovery_action(
 
 @router.get("/api/security/scans")
 async def list_security_scans(
+    project_id: UUID | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_ids(db, user)
+    owned = await _owned_ids(db, user, project_id)
     if not owned:
         return []
     scans = (
@@ -247,15 +254,16 @@ async def create_security_scan(
 
 @router.get("/api/incidents")
 async def list_incidents(
+    project_id: UUID | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_ids(db, user)
+    owned = await _owned_ids(db, user, project_id)
     if not owned:
         return []
     rows = (
         await db.execute(
-            select(Incident).where(Incident.project_id.in_(owned)).order_by(desc(Incident.detected_at)).limit(50)
+            select(Incident).where(Incident.project_id.in_(owned)).order_by(Incident.status == "resolved", desc(Incident.detected_at)).limit(50)
         )
     ).scalars().all()
     return [
@@ -281,6 +289,10 @@ async def create_incident(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_owned_project(UUID(payload.project_id), user=user, db=db)
+    if payload.deployment_id:
+        deployment = await db.get(Deployment, UUID(payload.deployment_id))
+        if not deployment or deployment.project_id != project.id:
+            raise HTTPException(404, "Deployment not found")
     inc = Incident(
         project_id=project.id,
         deployment_id=UUID(payload.deployment_id) if payload.deployment_id else None,
@@ -317,10 +329,11 @@ async def resolve_incident(
 
 @router.get("/api/cost/reports")
 async def list_cost_reports(
+    project_id: UUID | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    owned = await _owned_ids(db, user)
+    owned = await _owned_ids(db, user, project_id)
     if not owned:
         return []
     rows = (
@@ -353,7 +366,7 @@ async def create_cost_estimate(
 ):
     project = await get_owned_project(UUID(payload.project_id), user=user, db=db)
     report = await generate_cost_estimate(
-        db, project, payload.environment, payload.allocated_vcpu, payload.allocated_memory_gb
+        db, project, payload.environment or project.environment, payload.allocated_vcpu, payload.allocated_memory_gb
     )
     return {
         "id": str(report.id),

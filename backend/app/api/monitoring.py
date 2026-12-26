@@ -67,6 +67,8 @@ async def ingest_metric(
     db: AsyncSession = Depends(get_db),
 ):
     project = await get_owned_project(UUID(payload.project_id), user=user, db=db)
+    if payload.source == "http_probe":
+        raise HTTPException(422, "Use the health check endpoint to record an HTTP probe.")
     metric = InfrastructureMetric(
         project_id=project.id,
         source=payload.source,
@@ -118,7 +120,7 @@ async def list_alerts(
 
     rows = (
         await db.execute(
-            select(Alert).where(Alert.project_id.in_(owned_ids)).order_by(desc(Alert.triggered_at)).limit(50)
+            select(Alert).where(Alert.project_id.in_(owned_ids)).order_by(Alert.status != "open", desc(Alert.triggered_at)).limit(50)
         )
     ).scalars().all()
     return [
@@ -156,14 +158,25 @@ async def resolve_alert(
 
 @router.get("/api/infrastructure/status")
 async def infrastructure_status(
+    project_id: UUID | None = None,
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     cfg = get_settings()
-    projects = (
-        await db.execute(select(Project).where(Project.owner_id == user.id).order_by(Project.created_at.desc()))
-    ).scalars().all()
+    if project_id is not None:
+        projects = [await get_owned_project(project_id, user=user, db=db)]
+        probe = await db.scalar(select(InfrastructureMetric).where(
+            InfrastructureMetric.project_id == project_id, InfrastructureMetric.source == "http_probe"
+        ).order_by(InfrastructureMetric.recorded_at.desc()).limit(1))
+    else:
+        projects = (
+            await db.execute(select(Project).where(Project.owner_id == user.id).order_by(Project.created_at.desc()))
+        ).scalars().all()
     return {
+        "latest_probe": {
+            "http_status": probe.http_status, "recorded_at": probe.recorded_at,
+            "response_time_ms": probe.response_time_ms,
+        } if project_id is not None and probe else None,
         "docker_inspection_enabled": cfg.enable_docker_inspection,
         "docker_api_configured": bool(cfg.docker_api_url),
         "github_oauth_configured": bool(
@@ -184,6 +197,9 @@ async def infrastructure_status(
                 "name": p.name,
                 "environment": p.environment,
                 "health_url": p.health_url,
+                "probe_allowed": bool(p.health_url and (cfg.app_env != "production" or (
+                    p.health_url.startswith("https://") and p.health_url in {u.strip() for u in cfg.health_probe_allowed_urls.split(",")}
+                ))),
             }
             for p in projects
         ],

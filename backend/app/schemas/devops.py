@@ -92,6 +92,6 @@ class IncidentResolve(BaseModel):
 
 class CostEstimateRequest(BaseModel):
     project_id: str
-    environment: str = Field(default="staging", max_length=40)
+    environment: str | None = Field(default=None, max_length=40)
     allocated_vcpu: float = Field(default=2.0, gt=0, le=128)
     allocated_memory_gb: float = Field(default=4.0, gt=0, le=512)

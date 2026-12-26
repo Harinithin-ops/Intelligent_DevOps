@@ -77,6 +77,8 @@ export type ReadinessItem = {
   environment: string;
   repositories: number;
   health_url: string | null;
+  last_probe?: string | null;
+  latency_ms?: number | null;
   ready: boolean;
   checks: Array<{
     label: string;

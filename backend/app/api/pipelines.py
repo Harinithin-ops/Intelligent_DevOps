@@ -285,7 +285,7 @@ async def record_deployment(
         strategy=payload.strategy,
         traffic_percent=payload.traffic_percent,
         status="succeeded",
-        health_status="healthy" if project.health_url else "unknown",
+        health_status="unknown",
         previous_deployment_id=previous.id if previous else None,
         deployed_by=user.email,
     )
@@ -325,16 +325,18 @@ async def rollback_deployment(
         raise HTTPException(status_code=404, detail="Deployment not found")
     project = await get_owned_project(target.project_id, user=user, db=db)
 
+    if target.status != "succeeded":
+        raise HTTPException(409, "Only a successful deployment can be rolled back")
     previous = None
     if target.previous_deployment_id:
         previous = await db.get(Deployment, target.previous_deployment_id)
-    if previous is None:
+    if previous is None or previous.project_id != project.id or previous.created_at >= target.created_at or previous.status != "succeeded":
         previous = (
             await db.execute(
                 select(Deployment)
                 .where(
                     Deployment.project_id == project.id,
-                    Deployment.id != target.id,
+                    Deployment.created_at < target.created_at,
                     Deployment.status == "succeeded",
                 )
                 .order_by(desc(Deployment.created_at))
@@ -352,7 +354,7 @@ async def rollback_deployment(
         strategy="rollback",
         traffic_percent=100,
         status="succeeded",
-        health_status="healthy",
+        health_status="unknown",
         previous_deployment_id=target.id,
         deployed_by=user.email,
     )
@@ -364,7 +366,7 @@ async def rollback_deployment(
             action="deployment.rollback",
             resource_type="deployment",
             resource_id=str(restored.id),
-            detail=f"Rolled back {target.version} -> {previous.version}",
+            detail=f"Recorded rollback of {target.version} -> {previous.version}",
         )
     )
     await db.commit()

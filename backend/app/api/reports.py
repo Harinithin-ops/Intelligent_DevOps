@@ -4,13 +4,14 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 from typing import Literal
+from uuid import UUID
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import get_current_user, get_db, require_csrf
+from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.core.config import get_settings
 from app.models.auth import User, VercelConnection
 
@@ -188,6 +189,24 @@ async def projects(repo_id: int | None = Query(None, gt=0), team: str = Query(""
                 raise HTTPException(502, "Vercel repeated a page. Refresh the project list.")
             cursors.add(str(cursor))
             params["from"] = str(cursor)
+
+
+@router.get("/vercel/linked/{project_id}")
+async def linked_project(project_id: UUID, user: User = Depends(get_current_user),
+                         db: AsyncSession = Depends(get_db)):
+    project = await get_owned_project(project_id, user=user, db=db)
+    saved = await db.get(VercelConnection, user.id)
+    if not saved:
+        raise HTTPException(400, "Save a Vercel connection in Project Reports to load deployment history.")
+    if not project.vercel_project_id:
+        raise HTTPException(404, "No Vercel project linked.")
+    team = saved.team
+    params = {"teamId" if team.startswith("team_") else "slug": team} if team else {}
+    async with client(VC, await vercel_authorization("", user, db)) as api:
+        data = await read(api, "/v9/projects/" + project.vercel_project_id, **params)
+    if data.get("id") != project.vercel_project_id:
+        raise HTTPException(404, "Vercel project not found in the connected workspace.")
+    return pick(data, "id name accountId framework")
 
 
 @router.get("/vercel/deployments")

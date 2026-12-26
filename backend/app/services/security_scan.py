@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.devops import SecurityScan, Vulnerability
@@ -17,13 +18,24 @@ async def record_security_scan(
     findings: list[dict] = []
     counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
 
-    if trivy_report:
-        for result in trivy_report.get("Results") or []:
-            for vuln in result.get("Vulnerabilities") or []:
-                sev = str(vuln.get("Severity") or "LOW").upper()
+    if trivy_report is not None or scanner == "trivy":
+        results = (trivy_report or {}).get("Results")
+        if not isinstance(results, list) or not results:
+            raise HTTPException(422, "Provide a Trivy JSON report with at least one result.")
+        scanner = "trivy"
+        for result in results:
+            if not isinstance(result, dict) or not ("Target" in result or "Vulnerabilities" in result):
+                raise HTTPException(422, "Invalid Trivy target.")
+            vulnerabilities = result.get("Vulnerabilities", [])
+            if not isinstance(vulnerabilities, list):
+                raise HTTPException(422, "Invalid Trivy vulnerabilities list.")
+            for vuln in vulnerabilities:
+                if not isinstance(vuln, dict) or not vuln.get("VulnerabilityID"):
+                    raise HTTPException(422, "Invalid Trivy vulnerability.")
+                sev = str(vuln.get("Severity") or "UNKNOWN").upper()
                 if sev not in counts:
-                    sev = "LOW"
-                counts[sev] += 1
+                    sev = "UNKNOWN"
+                counts[sev] = counts.get(sev, 0) + 1
                 findings.append(
                     {
                         "package_name": str(vuln.get("PkgName") or "unknown")[:120],
@@ -34,10 +46,13 @@ async def record_security_scan(
                         "title": str(vuln.get("Title") or vuln.get("Description") or "Vulnerability")[:300],
                     }
                 )
-        summary = f"Parsed Trivy report for '{target}': {counts['CRITICAL']} critical, {counts['HIGH']} high."
+        summary = f"Imported {len(findings)} findings across {len(results)} targets, including {counts.get('UNKNOWN', 0)} with unknown severity."
     else:
         # Configuration hygiene check when no external Trivy JSON payload is supplied
-        if project.health_url and project.health_url.startswith("http://"):
+        scanner = "config-hygiene"
+        if not project.health_url:
+            raise HTTPException(422, "Set a health URL before checking transport security.")
+        if project.health_url.startswith("http://"):
             counts["MEDIUM"] += 1
             findings.append(
                 {
@@ -49,9 +64,7 @@ async def record_security_scan(
                     "title": "Project health_url uses unencrypted HTTP instead of HTTPS",
                 }
             )
-        summary = (
-            f"Configuration hygiene scan on '{target}' completed (supply Trivy JSON output in CI for container CVE scanning)."
-        )
+        summary = "Checked only the configured health URL scheme. No container scan was performed."
 
     policy_passed = counts["CRITICAL"] == 0
     scan = SecurityScan(

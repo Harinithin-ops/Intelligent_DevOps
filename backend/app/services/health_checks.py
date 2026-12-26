@@ -40,7 +40,7 @@ async def probe_project_health(db: AsyncSession, project: Project) -> dict:
         error_detail = type(exc).__name__
 
     elapsed_ms = round((time.perf_counter() - start) * 1000.0, 2)
-    is_error = http_status is None or http_status >= 500 or (production and 300 <= http_status < 400)
+    is_error = http_status is None or not 200 <= http_status < 300
     error_rate = 100.0 if is_error else 0.0
 
     metric = InfrastructureMetric(
@@ -101,7 +101,7 @@ def evaluate_metric_alerts(db: AsyncSession, metric: InfrastructureMetric) -> li
         ("cpu_percent", metric.cpu_percent, 85.0, "high", "CPU utilization exceeded 85%"),
         ("memory_percent", metric.memory_percent, 85.0, "high", "Memory utilization exceeded 85%"),
         ("disk_percent", metric.disk_percent, 90.0, "critical", "Disk utilization exceeded 90%"),
-        ("error_rate", metric.error_rate, 5.0, "critical", "HTTP 5xx error rate exceeded 5%"),
+        ("error_rate", metric.error_rate, 5.0, "critical", "Error rate exceeded 5%"),
         ("response_time_ms", metric.response_time_ms, 2000.0, "warning", "Response time exceeded 2000 ms"),
     ]
     for name, value, threshold, severity, message in checks:

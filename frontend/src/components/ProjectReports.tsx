@@ -151,9 +151,9 @@ export function ProjectReports({ connected, onConnected }: { connected: boolean;
   if (loading) return <div className="dashboard-content"><p role="status">Checking saved connections…</p></div>;
   return <div className="dashboard-content reports">
     <section className="overview-intro">
-      <div><p className="section-kicker">GitHub & Vercel</p>
-        <h2>Project reports</h2>
-        <p>Browse GitHub repositories or discover every project available to your Vercel token.</p>
+      <div>
+        <h2>GitHub and Vercel</h2>
+        <p>Choose a project to see its history or connect it to IntelliDeploy.</p>
       </div>
       <div className="inline-actions">
         {settings.saved && <span className="status-pill success">Vercel saved</span>}
@@ -259,7 +259,7 @@ function Pager({ page, change, more }: { page: number; change: (n: number) => vo
   </div> : null;
 }
 
-function History({ repo, token, tab }: { repo: Repo; token: string; tab: Tab }) {
+export function History({ repo, token, tab }: { repo: Pick<Repo, "full_name">; token: string; tab: Tab }) {
   const [page, change] = useState(1);
   const report = useReport<Entry[]>(`github/${repo.full_name}/${tab}?page=${page}`, token);
   return <>
@@ -319,6 +319,15 @@ function Vercel({ repo, settings }: { repo: Repo; settings: Connection }) {
   </>;
 }
 
+export function LinkedDeployments({ projectId }: { projectId: string }) {
+  const source = useReport<Project>("vercel/linked/" + projectId, "");
+  return <section className="panel reports report-detail">
+    <h3>Vercel deployments</h3>
+    {source.status}
+    {source.data && <Deployments project={source.data} token=""/>}
+  </section>;
+}
+
 function Deployments({ project, token }: { project: Project; token: string }) {
   const [pages, setPages] = useState<number[]>([]);
   const [selected, select] = useState("");
@@ -341,7 +350,7 @@ function Deployments({ project, token }: { project: Project; token: string }) {
           <small>{d.target || "preview"} · {d.githubCommitRef} {d.githubCommitSha?.slice(0,7)} · {date(d.created)}</small>
           <a href={"https://" + d.url} target="_blank" rel="noreferrer">{d.url}</a></div>
         <div className="inline-actions">
-          <span className={"status-pill " + (d.state === "READY" ? "success" : d.state === "ERROR" ? "failed" : "running")}>{d.state}</span>
+          <span className={"status-pill " + (d.state === "READY" ? "success" : d.state === "ERROR" ? "failed" : d.state === "BUILDING" ? "running" : "")}>{d.state || "unknown"}</span>
           <button className="refresh-button" aria-expanded={selected === d.uid} onClick={() => select(selected === d.uid ? "" : d.uid)}>{selected === d.uid ? "Hide logs" : "Logs"}</button>
         </div>
       </div>

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
@@ -58,29 +58,32 @@ async def dashboard_overview(
     repos = (
         await db.execute(select(Repository).where(Repository.project_id.in_(project_ids)))
     ).scalars().all()
-    repo_names = [r.full_name.lower() for r in repos]
 
-    deployments = (
-        await db.execute(
-            select(Deployment).where(Deployment.project_id.in_(project_ids)).order_by(desc(Deployment.created_at)).limit(50)
-        )
-    ).scalars().all()
-    successful_deploys = sum(1 for d in deployments if d.status == "succeeded")
-    failed_deploys = sum(1 for d in deployments if d.status == "failed")
-    healthy_apps = len({d.project_id for d in deployments if d.status == "succeeded" and d.health_status == "healthy"})
-    # Also count projects whose latest HTTP probe succeeded
+    deployment_counts = dict((await db.execute(
+        select(Deployment.status, func.count(Deployment.id))
+        .where(Deployment.project_id.in_(project_ids)).group_by(Deployment.status)
+    )).all())
+    successful_deploys = deployment_counts.get("succeeded", 0)
+    failed_deploys = deployment_counts.get("failed", 0)
     metrics_rows = (
         await db.execute(
             select(InfrastructureMetric)
             .where(InfrastructureMetric.project_id.in_(project_ids))
-            .order_by(InfrastructureMetric.recorded_at.asc())
+            .order_by(InfrastructureMetric.recorded_at.desc())
             .limit(40)
         )
     ).scalars().all()
-    probed_healthy = {
-        m.project_id for m in metrics_rows if m.http_status is not None and m.http_status < 500
-    }
-    running_applications = len(probed_healthy | ({d.project_id for d in deployments if d.health_status == "healthy"}))
+    metrics_rows = list(reversed(metrics_rows))
+    ranked = select(
+        InfrastructureMetric.id,
+        func.row_number().over(partition_by=InfrastructureMetric.project_id,
+                               order_by=InfrastructureMetric.recorded_at.desc()).label("rn"),
+    ).where(InfrastructureMetric.project_id.in_(project_ids),
+            InfrastructureMetric.source == "http_probe").subquery()
+    probes = (await db.scalars(select(InfrastructureMetric).join(
+        ranked, ranked.c.id == InfrastructureMetric.id).where(ranked.c.rn == 1))).all()
+    latest_probe_by_project = {m.project_id: m for m in probes}
+    running_applications = sum(1 for m in probes if 200 <= (m.http_status or 0) < 300)
 
     open_incidents = (
         await db.execute(
@@ -95,19 +98,18 @@ async def dashboard_overview(
     open_predictions = (
         await db.execute(select(func.count(Prediction.id)).where(Prediction.project_id.in_(project_ids)))
     ).scalar_one()
-    scans = (
-        await db.execute(
-            select(SecurityScan).where(SecurityScan.project_id.in_(project_ids)).order_by(desc(SecurityScan.scanned_at)).limit(20)
-        )
-    ).scalars().all()
-    vuln_total = sum(s.critical_count + s.high_count + s.medium_count + s.low_count for s in scans)
+    latest_scans = select(
+        SecurityScan.id, func.row_number().over(
+            partition_by=(SecurityScan.project_id, SecurityScan.scanner, SecurityScan.target),
+            order_by=SecurityScan.scanned_at.desc()).label("rn")
+    ).where(SecurityScan.project_id.in_(project_ids)).subquery()
+    vuln_total = await db.scalar(select(func.sum(
+        SecurityScan.critical_count + SecurityScan.high_count + SecurityScan.medium_count + SecurityScan.low_count
+    )).join(latest_scans, SecurityScan.id == latest_scans.c.id).where(latest_scans.c.rn == 1)) or 0
 
-    event_filters = [WebhookEvent.project_id.in_(project_ids)]
-    if repo_names:
-        event_filters.append(func.lower(WebhookEvent.repository).in_(repo_names))
     webhook_events = (
         await db.execute(
-            select(WebhookEvent).where(or_(*event_filters)).order_by(desc(WebhookEvent.received_at)).limit(12)
+            select(WebhookEvent).where(WebhookEvent.project_id.in_(project_ids)).order_by(desc(WebhookEvent.received_at)).limit(12)
         )
     ).scalars().all()
 
@@ -131,20 +133,21 @@ async def dashboard_overview(
                 "timestamp": ev.received_at,
             }
         )
+    project_names = {p.id: p.name for p in projects}
     for run in recent_runs:
         activity.append(
             {
                 "id": str(run.id),
                 "kind": "pipeline",
-                "title": f"Pipeline run · {run.branch}",
-                "detail": f"Status: {run.status} (tests: {run.test_status}, security: {run.security_status})",
+                "title": f"{project_names[run.project_id]} · {run.branch}",
+                "detail": f"Pipeline run · {run.trigger_source}",
                 "actor": run.trigger_source,
                 "branch": run.branch,
                 "status": run.status,
                 "timestamp": run.started_at,
             }
         )
-    activity.sort(key=lambda item: item["timestamp"], reverse=True)
+    activity.sort(key=lambda item: item["timestamp"].timestamp(), reverse=True)
 
     cpu_series = [
         {"timestamp": m.recorded_at.strftime("%H:%M:%S"), "value": m.cpu_percent}
@@ -171,27 +174,28 @@ async def dashboard_overview(
     for r in repos:
         repo_count_map[r.project_id] = repo_count_map.get(r.project_id, 0) + 1
 
-    latest_probe_by_project = {}
-    telemetry_by_project = {}
-    for metric in metrics_rows:
-        telemetry_by_project.setdefault(metric.project_id, []).append(metric)
-        if metric.source == "http_probe" and metric.http_status is not None:
-            latest_probe_by_project[metric.project_id] = metric
+    telemetry_sources = (await db.execute(
+        select(InfrastructureMetric.project_id, InfrastructureMetric.source)
+        .where(InfrastructureMetric.project_id.in_(project_ids)).distinct()
+    )).all()
+    telemetry_by_project: dict = {}
+    for pid, source in telemetry_sources:
+        telemetry_by_project.setdefault(pid, set()).add(source)
 
     readiness = []
-    for p in projects[:6]:
+    for p in projects:
         repository_ready = repo_count_map.get(p.id, 0) > 0
         health_configured = bool(p.health_url)
         latest_probe = latest_probe_by_project.get(p.id)
-        probe_ready = bool(latest_probe and latest_probe.http_status is not None and latest_probe.http_status < 500)
+        probe_ready = bool(latest_probe and 200 <= (latest_probe.http_status or 0) < 300)
         project_metrics = telemetry_by_project.get(p.id, [])
         has_telemetry = bool(project_metrics)
-        demo_telemetry = any(m.source == "demo-sample" for m in project_metrics)
+        demo_telemetry = set(project_metrics) == {"demo-sample"}
         checks = [
             {
                 "label": "GitHub repository",
                 "status": "ready" if repository_ready else "pending",
-                "detail": f"{repo_count_map.get(p.id, 0)} repository(ies) connected" if repository_ready else "Connect the project repository to enable deployment tracking",
+                "detail": f"{repo_count_map[p.id]} connected" if repository_ready else "Connect the project repository to enable deployment tracking",
             },
             {
                 "label": "Health endpoint",
@@ -201,12 +205,12 @@ async def dashboard_overview(
             {
                 "label": "Latest HTTP probe",
                 "status": "ready" if probe_ready else "failed" if latest_probe else "pending",
-                "detail": f"HTTP {latest_probe.http_status}" if latest_probe else "Run a health probe from Live Monitoring",
+                "detail": (f"HTTP {latest_probe.http_status}" if latest_probe.http_status else "No HTTP response") if latest_probe else "Run a health probe from Live Monitoring",
             },
             {
                 "label": "Telemetry",
                 "status": "sample" if demo_telemetry else "ready" if has_telemetry else "pending",
-                "detail": "Demo sample telemetry (replace with a live host/agent source)" if demo_telemetry else "Metrics are being recorded" if has_telemetry else "Ingest telemetry from Live Monitoring",
+                "detail": "Demo sample telemetry (replace with a live host/agent source)" if demo_telemetry else "Measurements recorded" if has_telemetry else "Record a sample in Infrastructure or run a health check",
             },
         ]
         readiness.append({
@@ -215,6 +219,8 @@ async def dashboard_overview(
             "environment": p.environment,
             "repositories": repo_count_map.get(p.id, 0),
             "health_url": p.health_url,
+            "last_probe": latest_probe.recorded_at if latest_probe else None,
+            "latency_ms": latest_probe.response_time_ms if latest_probe and latest_probe.http_status else None,
             "ready": all(check["status"] == "ready" for check in checks[:3]),
             "checks": checks,
         })
