@@ -1,8 +1,9 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Container, Download, ExternalLink, RefreshCw } from "lucide-react";
+import { Container, ExternalLink, RefreshCw } from "lucide-react";
 import { apiRequest } from "@/services/api";
+import { CollectorSteps } from "./CollectorSteps";
 import { Records, State, Summary, value, when } from "./RecordViews";
 
 type Source = "hub" | "engine";
@@ -70,7 +71,7 @@ function DockerSignIn({
   connect: (f: FormData, publicOnly: boolean) => void;
   cancel?: () => void;
 }) {
-  const [publicOnly, choose] = useState(false);
+  const [publicOnly, choose] = useState(!cancel);
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     connect(new FormData(e.currentTarget), publicOnly);
@@ -78,15 +79,15 @@ function DockerSignIn({
   return (
     <section className="panel docker-login">
       <form onSubmit={submit} autoComplete="off">
-        <h2>{publicOnly ? "Import a public namespace" : "Sign in to Docker Hub"}</h2>
+        <h2>{publicOnly ? "Find public Docker images" : "Connect private Docker images"}</h2>
         <p>
           {publicOnly
             ? "Import the public repositories of a Docker user or organization."
             : "Use a read-only personal access token. Keep your Docker password private."}
         </p>
-        <div className="docker-fields" key={String(publicOnly)}>
+        <div className="docker-fields">
           <label>
-            {publicOnly ? "Public namespace" : "Docker ID"}
+            {publicOnly ? "Docker username or organization" : "Docker username"}
             <input
               name="account"
               maxLength={64}
@@ -128,7 +129,7 @@ function DockerSignIn({
             {busy ? "Importing…" : publicOnly ? "Import public records" : "Sign in and import"}
           </button>
           <button disabled={busy} type="button" className="text-button" onClick={() => choose(!publicOnly)}>
-            {publicOnly ? "Use a Docker ID" : "Import public records instead"}
+            {publicOnly ? "Include private images" : "Use public images only"}
           </button>
           {cancel && (
             <button disabled={busy} type="button" className="refresh-button" onClick={cancel}>
@@ -356,59 +357,17 @@ function EngineSetup({
   pair: () => void;
   keyValue: string;
 }) {
-  const [reveal, show] = useState(false);
   return (
     <section className="panel docker-pair">
-      <div className="panel-heading">
-        <h2>Pair Docker Desktop</h2>
-        <a className="refresh-button" download href="/intellideploy-docker.ps1">
-          <Download size={15} /> Download PowerShell collector
-        </a>
-      </div>
-      <p>
-        On the Windows computer running Docker, review the script and run it from its download folder in
-        PowerShell. The current Docker context supplies container and image IDs, names, states, tags, sizes
-        and engine version.
-      </p>
-      <ol>
-        <li>
-          Check the local inventory first. <code>.\intellideploy-docker.ps1 -Preview</code>
-        </li>
-        <li>Generate an upload-only key. It expires after eight hours and replaces any previous key.</li>
-        <li>
-          Run <code>.\intellideploy-docker.ps1</code> and paste the key at its prompt. The collector sends a
-          snapshot every minute until you press Ctrl+C. Use <code>-Once</code> for a single upload.
-        </li>
-      </ol>
-      <p>
-        Default destination · http://localhost:8000. No Docker socket, environment variables or container logs
-        are shared.
-      </p>
+      <h2>Pair Docker Desktop</h2>
+      <p>Create a key for the Windows computer running Docker Desktop. Replacing the key disconnects the previous collector.</p>
       <div className="inline-actions">
         <button className="refresh-button ts-button" disabled={busy} onClick={pair}>
           {engine ? "Replace collector key" : "Generate collector key"}
         </button>
         {engine?.expires_at && <small>Key expiry · {date(engine.expires_at)}</small>}
       </div>
-      {keyValue && (
-        <label className="inline-select">
-          Copy your key now. It only appears once.
-          <input
-            type={reveal ? "text" : "password"}
-            readOnly
-            value={keyValue}
-            autoComplete="off"
-            onFocus={(e) => e.target.select()}
-            aria-label="Collector key"
-          />
-          <small>Reveal the key, select it and press Ctrl+C. Keep it private.</small>
-        </label>
-      )}
-      {keyValue && (
-        <button type="button" className="text-button" onClick={() => show(!reveal)}>
-          {reveal ? "Hide key" : "Reveal key"}
-        </button>
-      )}
+      {keyValue && <CollectorSteps token={keyValue}/>}
     </section>
   );
 }
