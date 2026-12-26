@@ -55,6 +55,25 @@ async def read(api, path, **params):
         raise HTTPException(502, "Provider unavailable. Try again shortly.") from None
 
 
+async def verified_repository(full_name, authorization, user):
+    if not authorization:
+        raise HTTPException(403, "Enter a GitHub token to verify repository access.")
+    if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", full_name) or full_name.split("/")[1] in (".", ".."):
+        raise HTTPException(422, "Invalid GitHub repository")
+    async with client(GH, authorization) as api:
+        profile = await read(api, "/user")
+        row = await read(api, "/repos/" + full_name)
+    if not profile.get("id") or (user.github_user_id and str(profile["id"]) != user.github_user_id):
+        raise HTTPException(403, "Use a token from your linked GitHub account.")
+    permissions = row.get("permissions") or {}
+    # Public read access alone does not grant access to private webhook activity.
+    if (row.get("full_name", "").lower() != full_name.lower() or not isinstance(row.get("id"), int)
+            or not (permissions.get("push") is True or permissions.get("admin") is True
+                    or (row.get("private") is True and permissions.get("pull") is True))):
+        raise HTTPException(403, "GitHub could not confirm repository membership.")
+    return row
+
+
 def pick(row, fields):
     return {key: row.get(key) for key in fields.split()}
 

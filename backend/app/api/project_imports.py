@@ -4,12 +4,12 @@ from uuid import UUID
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
-from app.api.reports import GH, VC, IDENT, client, private, read, projects, vercel_authorization
+from app.api.reports import GH, VC, IDENT, client, private, read, projects, vercel_authorization, verified_repository
 from app.models.auth import AuditLog, User, VercelConnection
 from app.models.projects import Project, Repository
 from app.services.repositories import lock_repository, normalize_github_repository, validate_health_url
@@ -34,9 +34,11 @@ async def links(user: User = Depends(get_current_user), db: AsyncSession = Depen
     return result
 
 
-async def attach(db, user, name, description, full_name, branch, vercel=None, url=None, repair_id=None):
+async def attach(db, user, name, description, full_name, branch, vercel=None, url=None, repair_id=None, *, github_id=None):
     normalized = None
     if full_name:
+        if not github_id:
+            raise HTTPException(403, "Verify repository access first.")
         try:
             normalized = normalize_github_repository(full_name, "https://github.com/" + full_name, branch)
         except ValueError as exc:
@@ -62,7 +64,8 @@ async def attach(db, user, name, description, full_name, branch, vercel=None, ur
     if normalized:
         await lock_repository(db, normalized[0])
         attached = (await db.scalars(select(Project).join(Repository).where(
-            Repository.full_name == normalized[0]
+            Repository.full_name == normalized[0],
+            (Project.owner_id == user.id) | (Repository.access_expires_at > func.now()),
         ).order_by(Project.created_at, Project.id))).all()
         if any(p.owner_id != user.id for p in attached):
             raise HTTPException(409, "Repository unavailable for attachment.")
@@ -82,9 +85,15 @@ async def attach(db, user, name, description, full_name, branch, vercel=None, ur
         project.health_url = url
     try:
         await db.flush()
+        if normalized and project in attached:
+            existing = await db.scalar(select(Repository).where(Repository.project_id == project.id,
+                                                                Repository.full_name == normalized[0]))
+            existing.verify_access(github_id)
         if normalized and project not in attached:
-            db.add(Repository(project_id=project.id, full_name=normalized[0],
-                              html_url=normalized[1], default_branch=normalized[2]))
+            repo = Repository(project_id=project.id, full_name=normalized[0],
+                              html_url=normalized[1], default_branch=normalized[2])
+            repo.verify_access(github_id)
+            db.add(repo)
         db.add(AuditLog(user_id=user.id, action="project.connect", resource_type="project",
                         resource_id=str(project.id), detail=f"Connected {vercel or full_name}"))
         await db.commit()
@@ -127,7 +136,7 @@ def production_details(row):
 
 
 @router.post("/repair/{project_id}", dependencies=[Depends(require_csrf)])
-async def repair(project_id: UUID, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+async def repair(project_id: UUID, x_github_authorization: str = Header(""), user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     project = await get_owned_project(project_id, user=user, db=db)
     saved = await db.get(VercelConnection, user.id)
     if not project.vercel_project_id:
@@ -138,7 +147,7 @@ async def repair(project_id: UUID, user: User = Depends(get_current_user), db: A
         if not imported or project.health_url or len(repos) != 1:
             return {"updated": False}
         owner, repo = repos[0].full_name.split("/")
-        return await github_details(owner, repo, "", user, db, project_id)
+        return await github_details(owner, repo, x_github_authorization, user, db, project_id)
     if not saved:
         return {"updated": False}
     team = saved.team
@@ -148,9 +157,10 @@ async def repair(project_id: UUID, user: User = Depends(get_current_user), db: A
     if row.get("id") != project.vercel_project_id:
         raise HTTPException(404, "Deployment source not found")
     source, branch, url = production_details(row)
+    remote = await verified_repository(source, x_github_authorization, user) if source and project.vercel_repository else {}
     await attach(db, user, row["name"], row.get("description") or row.get("framework"),
                  source if project.vercel_repository else None, branch, project.vercel_project_id,
-                 url, repair_id=project_id)
+                 url, repair_id=project_id, github_id=remote.get("id"))
     return {"updated": True}
 
 
@@ -163,8 +173,7 @@ async def connect_github(owner: str, repo: str, authorization: str = Header(""),
 async def github_details(owner, repo, authorization, user, db, repair_id=None):
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", f"{owner}/{repo}") or repo in (".", ".."):
         raise HTTPException(400, "Invalid repository")
-    async with client(GH, authorization) as api:
-        row = await read(api, f"/repos/{owner}/{repo}")
+    row = await verified_repository(f"{owner}/{repo}", authorization, user)
     url = website(row.get("homepage"))
     saved = await db.get(VercelConnection, user.id)
     vercel_id = None
@@ -187,12 +196,13 @@ async def github_details(owner, repo, authorization, user, db, repair_id=None):
     if repair_id and not url and not vercel_id:
         return {"updated": False}
     result = await attach(db, user, row["name"], row.get("description"), row["full_name"],
-                          row["default_branch"], vercel_id, url, repair_id=repair_id)
+                          row["default_branch"], vercel_id, url, repair_id=repair_id, github_id=row["id"])
     return {"updated": "name" in result} if repair_id else result
 
 
 @router.post("/vercel/{project_id}", dependencies=[Depends(require_csrf)])
 async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
+                         x_github_authorization: str = Header(""),
                          authorization: str = Depends(vercel_authorization),
                          user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     if not re.fullmatch(IDENT, project_id) or len(project_id) > 128:
@@ -202,5 +212,6 @@ async def connect_vercel(project_id: str, team: str = Query(pattern=IDENT),
     if row.get("id") != project_id or row.get("accountId") != team:
         raise HTTPException(404, "Project not found in the selected workspace")
     full_name, branch, url = production_details(row)
+    remote = await verified_repository(full_name, x_github_authorization, user) if full_name else {}
     return await attach(db, user, row["name"], row.get("description") or row.get("framework"),
-                        full_name, branch, project_id, url)
+                        full_name, branch, project_id, url, github_id=remote.get("id"))

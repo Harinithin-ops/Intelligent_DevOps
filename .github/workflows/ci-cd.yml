@@ -37,6 +37,7 @@ jobs:
         working-directory: frontend
         run: |
           npm ci
+          npm audit --audit-level=high
           npm run lint
           npm run build
 

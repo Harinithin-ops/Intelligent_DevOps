@@ -17,6 +17,7 @@ from app.models.devops import (
     Prediction,
     SecurityScan,
 )
+from app.api.webhooks import verified_events
 from app.models.projects import Project, Repository, WebhookEvent
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -109,7 +110,7 @@ async def dashboard_overview(
 
     webhook_events = (
         await db.execute(
-            select(WebhookEvent).where(WebhookEvent.project_id.in_(project_ids)).order_by(desc(WebhookEvent.received_at)).limit(12)
+            select(WebhookEvent).where(verified_events(project_ids)).order_by(desc(WebhookEvent.received_at)).limit(12)
         )
     ).scalars().all()
 

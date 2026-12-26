@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, DateTime, ForeignKey, String, UniqueConstraint, Uuid
@@ -34,12 +34,19 @@ class Repository(Base):
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
     project_id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), index=True)
+    access_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    github_repo_id: Mapped[str | None] = mapped_column(String(32), index=True)
     provider: Mapped[str] = mapped_column(String(30), default="github")
     full_name: Mapped[str] = mapped_column(String(250))
     html_url: Mapped[str] = mapped_column(String(500))
     default_branch: Mapped[str] = mapped_column(String(100), default="main")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=True)
+
+
+    def verify_access(self, remote_id):
+        self.github_repo_id = str(remote_id)
+        self.access_expires_at = utcnow() + timedelta(hours=24)
 
 
 class WebhookEvent(Base):

@@ -1,13 +1,15 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Header, Query
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
+from app.api.reports import verified_repository
 from app.core.config import get_settings
 from app.models.auth import AuditLog, User
 from app.models.projects import Project, Repository
@@ -29,6 +31,8 @@ def _serialize_repo(repo: Repository) -> RepositoryOut:
         id=str(repo.id),
         project_id=str(repo.project_id),
         provider=repo.provider,
+        verified=bool(repo.github_repo_id and repo.access_expires_at and
+                      repo.access_expires_at.replace(tzinfo=timezone.utc) > datetime.now(timezone.utc)),
         full_name=repo.full_name,
         html_url=repo.html_url,
         default_branch=repo.default_branch,
@@ -192,6 +196,7 @@ async def delete_project(
 @router.post("/{project_id}/repositories", status_code=201, response_model=RepositoryOut, dependencies=[Depends(require_csrf)])
 async def add_repository(
     payload: RepositoryInput,
+    authorization: str = Header(""),
     project: Project = Depends(get_owned_project),
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
@@ -203,13 +208,22 @@ async def add_repository(
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
 
+    remote = await verified_repository(full_name, authorization, user)
     await lock_repository(db, full_name)
+    existing = await db.scalar(select(Repository).where(Repository.project_id == project.id,
+                                                       func.lower(Repository.full_name) == full_name))
     duplicate = await db.scalar(select(Repository).join(Project).where(
         func.lower(Repository.full_name) == full_name.lower(),
+        Repository.access_expires_at > func.now(),
         (Repository.project_id == project.id) | Project.owner_id.is_distinct_from(user.id),
     ))
     if duplicate is not None:
         raise HTTPException(status_code=409, detail=f"Repository '{full_name}' is already registered")
+
+    if existing:
+        existing.verify_access(remote["id"])
+        await db.commit()
+        return _serialize_repo(existing)
 
     repo = Repository(
         project_id=project.id,
@@ -217,6 +231,7 @@ async def add_repository(
         html_url=html_url,
         default_branch=default_branch,
     )
+    repo.verify_access(remote["id"])
     db.add(repo)
     try:
         await db.flush()

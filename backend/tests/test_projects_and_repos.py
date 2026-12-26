@@ -55,13 +55,13 @@ async def test_project_crud_owner_isolation_and_pagination(test_client):
 
 
 @pytest.mark.asyncio
-async def test_repository_validation_normalization_and_conflicts(test_client):
+async def test_repository_validation_normalization_and_conflicts(github_member, test_client):
     csrf = await register_and_get_csrf(test_client, "repos@example.com")
     proj = (
         await test_client.post(
             "/api/projects",
             json={"name": "Hotel App"},
-            headers={"X-CSRF-Token": csrf},
+            headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
         )
     ).json()
 
@@ -69,15 +69,19 @@ async def test_repository_validation_normalization_and_conflicts(test_client):
     bad = await test_client.post(
         f"/api/projects/{proj['id']}/repositories",
         json={"full_name": "org/repo-a", "html_url": "https://github.com/org/repo-b"},
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
     assert bad.status_code == 422
+
+    denied = await test_client.post(f"/api/projects/{proj['id']}/repositories",
+        json={"full_name": "org/repo", "html_url": "https://github.com/org/repo"}, headers={"X-CSRF-Token": csrf})
+    assert denied.status_code == 403
 
     # Normalized .git and mixed case
     ok = await test_client.post(
         f"/api/projects/{proj['id']}/repositories",
         json={"full_name": "MyOrg/Hotel-App.git", "html_url": "https://github.com/MyOrg/Hotel-App/"},
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
     assert ok.status_code == 201
     repo = ok.json()
@@ -88,18 +92,38 @@ async def test_repository_validation_normalization_and_conflicts(test_client):
     dup = await test_client.post(
         f"/api/projects/{proj['id']}/repositories",
         json={"full_name": "myorg/hotel-app", "html_url": "https://github.com/myorg/hotel-app"},
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
     assert dup.status_code == 409
 
     # Detach repository & delete project
     detach = await test_client.delete(
         f"/api/projects/{proj['id']}/repositories/{repo['id']}",
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
     assert detach.status_code == 204
     delete_proj = await test_client.delete(
         f"/api/projects/{proj['id']}",
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
     assert delete_proj.status_code == 204
+
+
+@pytest.mark.asyncio
+async def test_public_read_access_and_mismatched_identity_are_insufficient(monkeypatch):
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    import httpx
+    from app.api import reports
+
+    def remote(req):
+        if req.url.path == "/user":
+            return httpx.Response(200, json={"id": 7})
+        return httpx.Response(200, json={"id": 123, "full_name": "org/site", "private": False,
+                                        "permissions": {"pull": True}})
+    monkeypatch.setattr(reports, "client", lambda origin, auth: httpx.AsyncClient(
+        base_url=origin, transport=httpx.MockTransport(remote)))
+    for identity in (None, "8"):
+        with pytest.raises(HTTPException) as error:
+            await reports.verified_repository("org/site", "Bearer test", SimpleNamespace(github_user_id=identity))
+        assert error.value.status_code == 403

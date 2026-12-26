@@ -4,7 +4,7 @@ import json
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from sqlalchemy import desc, func, or_, select
+from sqlalchemy import String, cast, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_csrf
@@ -94,6 +94,16 @@ async def github_webhook(
     }
 
 
+def verified_events(project_ids):
+    remote_id = WebhookEvent.payload["repository"]["id"].as_string()
+    return select(Repository.id).where(
+        Repository.project_id.in_(project_ids),
+        Repository.access_expires_at > func.now(),
+        Repository.github_repo_id == cast(remote_id, String),
+        func.lower(Repository.full_name) == func.lower(WebhookEvent.repository),
+    ).exists()
+
+
 @router.get("/events", response_model=PaginatedWebhookEvents)
 async def list_webhook_events(
     limit: int = Query(default=20, ge=1, le=100),
@@ -112,16 +122,7 @@ async def list_webhook_events(
         raise HTTPException(status_code=404, detail="Project not found")
 
     target_project_ids = [project_id] if project_id is not None else list(owned_projects)
-    owned_repos = (
-        await db.execute(
-            select(func.lower(Repository.full_name)).where(Repository.project_id.in_(target_project_ids))
-        )
-    ).scalars().all()
-
-    filters = [WebhookEvent.project_id.in_(target_project_ids)]
-    if owned_repos:
-        filters.append(func.lower(WebhookEvent.repository).in_(owned_repos))
-    scope = or_(*filters)
+    scope = verified_events(target_project_ids)
 
     total = (await db.execute(select(func.count(WebhookEvent.id)).where(scope))).scalar_one()
     rows = (
@@ -148,25 +149,10 @@ async def reprocess_webhook_event(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
-    event = await db.get(WebhookEvent, event_id)
+    owned_ids = select(Project.id).where(Project.owner_id == user.id)
+    event = await db.scalar(select(WebhookEvent).where(WebhookEvent.id == event_id,
+                                                       verified_events(owned_ids)))
     if event is None:
-        raise HTTPException(status_code=404, detail="Webhook event not found")
-
-    owned_projects = set(
-        (await db.execute(select(Project.id).where(Project.owner_id == user.id))).scalars().all()
-    )
-    owned_repos = set(
-        (
-            await db.execute(
-                select(func.lower(Repository.full_name)).where(Repository.project_id.in_(owned_projects))
-            )
-        ).scalars().all()
-        if owned_projects
-        else []
-    )
-    if (event.project_id not in owned_projects) and (
-        not event.repository or event.repository.lower() not in owned_repos
-    ):
         raise HTTPException(status_code=404, detail="Webhook event not found")
 
     await process_webhook_event(db, event)

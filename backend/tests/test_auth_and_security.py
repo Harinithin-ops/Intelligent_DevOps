@@ -85,6 +85,14 @@ async def test_demo_login_is_development_only_and_reuses_demo_account(test_clien
 
     monkeypatch.setenv("APP_ENV", "development")
     get_settings.cache_clear()
+    assert (await test_client.post("/api/auth/demo", headers=headers)).status_code == 404
+    monkeypatch.delenv("APP_ENV")
+    get_settings.cache_clear()
+    assert (await test_client.post("/api/auth/demo", headers=headers)).status_code == 404
+    from app.api.auth import local_demo
+    test_client._transport.app.include_router(local_demo)
+    monkeypatch.setenv("APP_ENV", "development")
+    get_settings.cache_clear()
     first = await test_client.post("/api/auth/demo", headers=headers)
     assert first.status_code == 200, first.text
     assert first.json()["email"] == "demo@intellideploy.local"
@@ -158,3 +166,53 @@ def test_production_requires_explicit_strong_secrets():
         CORS_ORIGINS="https://app.example.com",
     )
     valid_cfg.validate_startup()
+
+
+@pytest.mark.asyncio
+async def test_github_collision_requires_password_and_single_use_confirmation(test_client, monkeypatch):
+    import httpx
+    import app.api.auth as auth
+
+    email = "link@example.com"
+    password = "CorrectPassword123!"
+    await register_and_get_csrf(test_client, email, password)
+    test_client.cookies.clear()
+    cfg = get_settings()
+    monkeypatch.setattr(cfg, "github_app_client_id", "test")
+    monkeypatch.setattr(cfg, "github_app_client_secret", "test")
+    monkeypatch.setattr(cfg, "github_app_callback_url", "http://testserver/api/auth/github/callback")
+
+    def provider(request):
+        responses = {"/login/oauth/access_token": {"access_token": "test"},
+                     "/user": {"id": 42}, "/user/emails": [{"email": email, "verified": True, "primary": True}]}
+        return httpx.Response(200, json=responses[request.url.path])
+
+    original = httpx.AsyncClient
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(provider), **kw))
+    await test_client.get("/api/auth/github")
+    state = test_client.cookies.get("intellideploy_github_oauth_state")
+    callback = await test_client.get("/api/auth/github/callback", params={"code": "test", "state": state})
+    assert "github_password_required" in callback.headers["location"]
+    assert (await test_client.get("/api/auth/me")).status_code == 401
+    proof = test_client.cookies.get(auth.LINK_COOKIE)
+    login = "/api/auth/login?confirm_github=true"
+    assert (await test_client.post(login, json={"email": email, "password": "IncorrectPassword!"})).status_code == 401
+    data = {"email": email, "password": password}
+    assert not (await test_client.post("/api/auth/login", json=data)).json()["github_connected"]
+    assert (await test_client.post(login, json=data)).json()["github_connected"]
+    test_client.cookies.set(auth.LINK_COOKIE, proof, path="/api/auth/login")
+    assert (await test_client.post(login, json=data)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_rate_limit_survives_new_app_and_forwarded_headers(test_client):
+    import httpx
+    from app.main import create_app
+
+    data = {"email": "missing@example.com", "password": "IncorrectPassword!"}
+    for attempt in range(5):
+        res = await test_client.post("/api/auth/login", json=data, headers={"X-Forwarded-For": f"192.0.2.{attempt}"})
+        assert res.status_code == 401
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=create_app()), base_url="http://testserver") as other:
+        res = await other.post("/api/auth/login", json=data, headers={"X-Forwarded-For": "198.51.100.8"})
+        assert res.status_code == 429

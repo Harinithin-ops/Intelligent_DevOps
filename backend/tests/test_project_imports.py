@@ -19,13 +19,17 @@ async def test_connect_from_reports(test_client, monkeypatch):
     assert (await client.get(base)).status_code == 401
     csrf = await register_and_get_csrf(client, "reports-import@example.com")
     headers = {"X-CSRF-Token": csrf}
+    gh_headers = {**headers, "Authorization": "Bearer github-test"}
+    headers["X-GitHub-Authorization"] = "Bearer github-test"
     vc = {**headers, "Authorization": "Bearer vercel-test"}
     original = httpx.AsyncClient
 
     def provider(req):
         if req.url.host == "api.github.com":
-            assert "authorization" not in req.headers
-            return httpx.Response(200, json={"full_name": "Example/App", "name": "App", "homepage": "https://example.com",
+            assert req.headers["authorization"] == "Bearer github-test"
+            if req.url.path == "/user":
+                return httpx.Response(200, json={"id": 7})
+            return httpx.Response(200, json={"id": 123, "permissions": {"push": True}, "full_name": "Example/App", "name": "App", "homepage": "https://example.com",
                 "default_branch": "trunk", "description": "Original"})
         assert req.url.host == "api.vercel.com"
         assert req.headers["authorization"] == "Bearer vercel-test"
@@ -42,8 +46,10 @@ async def test_connect_from_reports(test_client, monkeypatch):
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: original(transport=httpx.MockTransport(provider), **kw))
     gh = base + "/github/example/app"
     assert (await client.post(gh)).status_code == 403
+    assert (await client.post(gh, headers=headers)).status_code == 403
+    assert (await client.post(base + "/vercel/one?team=team_test", headers={**gh_headers, "Authorization": "Bearer vercel-test"})).status_code == 403
     for _ in range(2):
-        assert (await client.post(gh, headers=headers)).json()["name"] == "App"
+        assert (await client.post(gh, headers=gh_headers)).json()["name"] == "App"
     listing = (await client.get("/api/projects")).json()
     assert listing["total"] == 1
     project = listing["items"][0]
@@ -77,6 +83,7 @@ async def test_connect_from_reports(test_client, monkeypatch):
         await db.commit()
     monkeypatch.setattr(get_settings(), "vercel_connection_key", Fernet.generate_key().decode())
     assert (await client.put("/api/reports/vercel/connection?team=team_test", headers=vc)).is_success
+    assert (await client.post(base + "/repair/" + str(pid), headers={"X-CSRF-Token": csrf})).status_code == 403
     assert (await client.post(base + "/repair/" + str(pid), headers=headers)).json()["updated"]
     repaired = (await client.get("/api/projects")).json()["items"]
     assert len(repaired) == 3

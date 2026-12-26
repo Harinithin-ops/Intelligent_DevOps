@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
             "Content-Type",
             "Authorization",
             "X-CSRF-Token",
+            "X-GitHub-Authorization",
             "X-GitHub-Event",
             "X-Hub-Signature-256",
             "X-GitHub-Delivery",

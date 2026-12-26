@@ -39,26 +39,26 @@ async def test_webhook_signature_rejection(test_client):
 
 
 @pytest.mark.asyncio
-async def test_webhook_idempotency_and_dashboard_activity_flow(test_client):
+async def test_webhook_idempotency_and_dashboard_activity_flow(github_member, test_client):
     csrf = await register_and_get_csrf(test_client, "hooks@example.com")
     proj = (
         await test_client.post(
             "/api/projects",
             json={"name": "Hotel System"},
-            headers={"X-CSRF-Token": csrf},
+            headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
         )
     ).json()
     await test_client.post(
         f"/api/projects/{proj['id']}/repositories",
         json={"full_name": "hari/hotel-app", "html_url": "https://github.com/hari/hotel-app"},
-        headers={"X-CSRF-Token": csrf},
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
     )
 
     push_body = json.dumps(
         {
             "ref": "refs/heads/main",
             "after": "abc123456789",
-            "repository": {"full_name": "Hari/Hotel-App"},
+            "repository": {"id": 123, "full_name": "Hari/Hotel-App"},
             "pusher": {"name": "hari"},
             "commits": [{"id": "abc123456789", "message": "Add health endpoint"}],
             "head_commit": {"message": "Add health endpoint"},
@@ -97,7 +97,7 @@ async def test_webhook_idempotency_and_dashboard_activity_flow(test_client):
     wf_body = json.dumps(
         {
             "action": "completed",
-            "repository": {"full_name": "hari/hotel-app"},
+            "repository": {"id": 123, "full_name": "hari/hotel-app"},
             "sender": {"login": "github-actions"},
             "workflow_run": {
                 "id": 99,
@@ -131,3 +131,24 @@ async def test_webhook_idempotency_and_dashboard_activity_flow(test_client):
     pipelines = await test_client.get("/api/pipelines")
     assert len(pipelines.json()["runs"]) == 1
     assert pipelines.json()["runs"][0]["status"] == "success"
+
+    # A preserved legacy attachment, a detached repository, or an expired grant
+    # cannot authorize the event list, replay, derived runs, or dashboard activity.
+    from sqlalchemy import update
+    from app.core import database
+    from app.models.projects import Repository
+    event_id = events.json()["items"][0]["id"]
+    async with database.SessionLocal() as db:
+        await db.execute(update(Repository).values(access_expires_at=None))
+        await db.commit()
+    assert (await test_client.get("/api/webhooks/events")).json()["total"] == 0
+    replay = await test_client.post(f"/api/webhooks/events/{event_id}/reprocess", headers={"X-CSRF-Token": csrf})
+    assert replay.status_code == 404
+    assert not (await test_client.get("/api/dashboard/overview")).json()["recent_activity"]
+    assert not (await test_client.get("/api/pipelines")).json()["runs"]
+    # Reverification preserves the old attachment and unlocks matching signed events.
+    attached = await test_client.post(f"/api/projects/{proj['id']}/repositories",
+        headers={"X-CSRF-Token": csrf, "Authorization": "Bearer member"},
+        json={"full_name": "hari/hotel-app", "html_url": "https://github.com/hari/hotel-app"})
+    assert attached.status_code == 201
+    assert (await test_client.get("/api/webhooks/events")).json()["total"] == 2

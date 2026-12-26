@@ -25,6 +25,7 @@ class RepositoryInput(BaseModel):
 class RepositoryOut(BaseModel):
     id: str
     project_id: str
+    verified: bool
     provider: str
     full_name: str
     html_url: str

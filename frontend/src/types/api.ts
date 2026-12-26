@@ -7,6 +7,7 @@ export type User = {
 };
 
 export type Repository = {
+  verified: boolean;
   id: string;
   project_id: string;
   provider: string;

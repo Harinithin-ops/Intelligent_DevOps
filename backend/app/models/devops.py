@@ -4,7 +4,9 @@ from datetime import datetime, timezone
 from uuid import UUID, uuid4
 
 from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, Uuid
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, Session, mapped_column, with_loader_criteria
+from sqlalchemy import event, func, select
+from app.models.projects import Repository
 
 from app.core.database import Base
 
@@ -27,7 +29,25 @@ class Environment(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-class Pipeline(Base):
+class WebhookSource:
+    # Null denotes local activity. Historical webhook rows with unknown source stay hidden.
+    webhook_repo_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+
+@event.listens_for(Session, "do_orm_execute")
+def scope_webhook_records(statement):
+    if statement.is_select:
+        for model in (Pipeline, PipelineRun, Deployment):
+            verified = select(Repository.id).where(
+                Repository.project_id == model.project_id,
+                Repository.access_expires_at > func.now(),
+                Repository.github_repo_id == model.webhook_repo_id,
+            ).correlate(model).exists()
+            statement.statement = statement.statement.options(with_loader_criteria(
+                model, model.webhook_repo_id.is_(None) | verified, include_aliases=True))
+
+
+class Pipeline(WebhookSource, Base):
     __tablename__ = "pipelines"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)
@@ -41,7 +61,7 @@ class Pipeline(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
 
-class PipelineRun(Base):
+class PipelineRun(WebhookSource, Base):
     __tablename__ = "pipeline_runs"
     github_url: Mapped[str | None] = mapped_column(String(400), nullable=True)
 
@@ -60,7 +80,7 @@ class PipelineRun(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
-class Deployment(Base):
+class Deployment(WebhookSource, Base):
     __tablename__ = "deployments"
 
     id: Mapped[UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid4)

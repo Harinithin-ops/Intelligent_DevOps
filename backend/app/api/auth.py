@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
@@ -7,7 +8,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import RedirectResponse
-from sqlalchemy import desc, func, select
+from sqlalchemy import delete, desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_csrf
@@ -15,7 +16,7 @@ from app.core.config import get_settings
 from app.core.security import (
     CSRF_COOKIE_NAME,
     SESSION_COOKIE_NAME,
-    auth_rate_limiter,
+    check_rate_limit,
     create_session_token,
     decode_session_token,
     generate_csrf_token,
@@ -27,13 +28,15 @@ from app.models.devops import Alert, InfrastructureMetric
 from app.models.projects import Project
 from app.schemas.auth import AuditLogOut, Credentials, UserOut
 
+from app.models.access import GithubLinkChallenge
+
+local_demo = APIRouter(prefix="/api/auth")
+LINK_COOKIE = "intellideploy_link"
+
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
 
 def _client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    if forwarded:
-        return forwarded[:64]
     return (request.client.host if request.client else "unknown")[:64]
 
 
@@ -67,9 +70,10 @@ def _frontend_redirect(error: str | None = None) -> RedirectResponse:
 
 
 @router.get("/github/status")
-async def github_sign_in_status():
+async def github_sign_in_status(request: Request):
     cfg = get_settings()
-    return {"configured": bool(cfg.github_app_client_id and cfg.github_app_client_secret and cfg.github_app_callback_url)}
+    return {"local_demo": getattr(request.app.state, "local_demo", False),
+            "configured": bool(cfg.github_app_client_id and cfg.github_app_client_secret and cfg.github_app_callback_url)}
 
 
 @router.get("/github")
@@ -155,10 +159,23 @@ async def github_sign_in_callback(
         user = (await db.execute(select(User).where(func.lower(User.email) == str(email).lower()))).scalar_one_or_none()
         if user is not None and user.github_user_id not in (None, github_id):
             return _frontend_redirect("github_account_conflict")
-        if user is None:
-            user = User(email=str(email).lower(), password_hash=hash_password(secrets.token_urlsafe(48)))
-            db.add(user)
-            await db.flush()
+        if user is not None:
+            if not user.is_active:
+                return _frontend_redirect("github_account_disabled")
+            secret = secrets.token_urlsafe(32)
+            now = datetime.now(timezone.utc)
+            await db.execute(delete(GithubLinkChallenge).where(GithubLinkChallenge.expires_at <= now))
+            db.add(GithubLinkChallenge(digest=hashlib.sha256(secret.encode()).hexdigest(),
+                   user_id=user.id, github_id=github_id, expires_at=now + timedelta(minutes=5)))
+            await db.commit()
+            redirect = _frontend_redirect("github_password_required")
+            redirect.delete_cookie("intellideploy_github_oauth_state", path="/api/auth/github")
+            redirect.set_cookie(LINK_COOKIE, secret, httponly=True, secure=cfg.effective_cookie_secure,
+                                samesite="strict", path="/api/auth/login", max_age=300)
+            return redirect
+        user = User(email=str(email).lower(), password_hash=hash_password(secrets.token_urlsafe(48)))
+        db.add(user)
+        await db.flush()
         user.github_user_id = github_id
 
     if not user.is_active:
@@ -180,7 +197,7 @@ async def github_sign_in_callback(
 async def register(data: Credentials, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     cfg = get_settings()
     ip = _client_ip(request)
-    allowed, retry_after = auth_rate_limiter.check_and_record(
+    allowed, retry_after = await check_rate_limit(db,
         f"register:{ip}", cfg.auth_rate_limit_max_attempts, cfg.auth_rate_limit_window_seconds
     )
     if not allowed:
@@ -214,10 +231,10 @@ async def register(data: Credentials, request: Request, response: Response, db: 
 
 
 @router.post("/login", response_model=UserOut)
-async def login(data: Credentials, request: Request, response: Response, db: AsyncSession = Depends(get_db)):
+async def login(data: Credentials, request: Request, response: Response, confirm_github: bool = False, db: AsyncSession = Depends(get_db)):
     cfg = get_settings()
     ip = _client_ip(request)
-    allowed, retry_after = auth_rate_limiter.check_and_record(
+    allowed, retry_after = await check_rate_limit(db,
         f"login:{ip}", cfg.auth_rate_limit_max_attempts, cfg.auth_rate_limit_window_seconds
     )
     if not allowed:
@@ -252,6 +269,24 @@ async def login(data: Credentials, request: Request, response: Response, db: Asy
         raise HTTPException(status_code=401, detail="Invalid email or password")
 
     assert user is not None
+    secret = request.cookies.get(LINK_COOKIE)
+    if confirm_github:
+        if not secret:
+            raise HTTPException(409, "Link expired. Continue with GitHub again.")
+        digest = hashlib.sha256(secret.encode()).hexdigest()
+        github_id = await db.scalar(delete(GithubLinkChallenge).where(
+            GithubLinkChallenge.digest == digest, GithubLinkChallenge.user_id == user.id,
+            GithubLinkChallenge.expires_at > now,
+        ).returning(GithubLinkChallenge.github_id))
+        if not github_id:
+            raise HTTPException(409, "Link expired or email does not match. Continue with GitHub again.")
+        linked = await db.scalar(update(User).where(User.id == user.id, User.github_user_id.is_(None))
+                                 .values(github_user_id=github_id).returning(User.id))
+        if not linked:
+            raise HTTPException(409, "This account already has a GitHub connection.")
+        db.add(AuditLog(user_id=user.id, action="auth.github_link", resource_type="user",
+                        resource_id=str(user.id), ip_address=ip))
+        response.delete_cookie(LINK_COOKIE, path="/api/auth/login")
     user.failed_login_attempts = 0
     user.locked_until = None
 
@@ -274,7 +309,7 @@ async def login(data: Credentials, request: Request, response: Response, db: Asy
     return UserOut(id=str(user.id), email=user.email, role=user.role, csrf_token=csrf_token, github_connected=bool(user.github_user_id))
 
 
-@router.post("/demo", response_model=UserOut)
+@local_demo.post("/demo", response_model=UserOut)
 async def demo_login(request: Request, response: Response, db: AsyncSession = Depends(get_db)):
     cfg = get_settings()
     if cfg.app_env != "development":
@@ -285,7 +320,7 @@ async def demo_login(request: Request, response: Response, db: AsyncSession = De
         raise HTTPException(status_code=403, detail="Demo access must come from the configured local dashboard")
 
     ip = _client_ip(request)
-    allowed, retry_after = auth_rate_limiter.check_and_record(
+    allowed, retry_after = await check_rate_limit(db,
         f"demo:{ip}", cfg.auth_rate_limit_max_attempts, cfg.auth_rate_limit_window_seconds
     )
     if not allowed:

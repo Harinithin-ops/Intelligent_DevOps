@@ -59,7 +59,7 @@ const ProjectLinks = createContext<{
   refresh: () => Promise<void>;
 } | null>(null);
 
-function ConnectProject({ source, token, team }: { source: string; token: string; team?: string }) {
+function ConnectProject({ source, token, team, githubToken }: { source: string; token: string; team?: string; githubToken?: string }) {
   const context = useContext(ProjectLinks)!;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -72,7 +72,8 @@ function ConnectProject({ source, token, team }: { source: string; token: string
     try {
       const path = "/api/reports/links/" + source + (team ? "?team=" + encodeURIComponent(team) : "");
       const result = await apiRequest<{name: string; health_url?: string; github_url?: string}>(path, {
-        method: "POST", headers: token ? {Authorization: "Bearer " + token} : {},
+        method: "POST", headers: { ...(token && {Authorization: "Bearer " + token}),
+          ...(githubToken && {"X-GitHub-Authorization": "Bearer " + githubToken}) },
       });
       setCreated(result.name);
       setDetails(result);
@@ -296,7 +297,7 @@ function VercelCatalog({ settings }: { settings: Connection }) {
     {project && <section className="panel report-detail">
       <h2 className="repo-title">{project.name}</h2>
       <p>{project.framework || "Vercel"} {project.repository && <> · <a href={"https://github.com/" + project.repository} target="_blank" rel="noreferrer">{project.repository}</a></>}</p>
-      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc}/>
+      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc} githubToken={settings.gh}/>
       <Deployments key={project.id} project={project} token={settings.vc}/>
     </section>}
   </div>;
@@ -313,7 +314,7 @@ function Vercel({ repo, settings }: { repo: Repo; settings: Connection }) {
       <label className="inline-select">Vercel project<select value={project.id} onChange={e => select(e.target.value)}>
         {projects.data?.map(p => <option value={p.id} key={p.id}>{p.name} · {p.framework || "Other"}</option>)}
       </select></label>
-      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc}/>
+      <ConnectProject key={"link-" + project.id} source={"vercel/" + project.id} team={project.accountId} token={settings.vc} githubToken={settings.gh}/>
       <Deployments key={project.id} project={project} token={settings.vc}/>
     </>}
   </>;

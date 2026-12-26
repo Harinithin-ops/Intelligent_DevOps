@@ -5,11 +5,11 @@ from collections.abc import AsyncGenerator
 from pathlib import Path
 
 import httpx
+import pytest
 import pytest_asyncio
 
 from app.core.config import get_settings
 from app.core.database import configure_database, engine, run_migrations
-from app.core.security import auth_rate_limiter
 from app.main import create_app
 
 
@@ -29,7 +29,6 @@ async def test_client(tmp_path: Path, monkeypatch) -> AsyncGenerator[httpx.Async
     monkeypatch.setenv("AUTH_LOCKOUT_SECONDS", "60")
 
     get_settings.cache_clear()
-    auth_rate_limiter.reset()
     configure_database(db_url)
     await run_migrations(db_url)
 
@@ -40,7 +39,6 @@ async def test_client(tmp_path: Path, monkeypatch) -> AsyncGenerator[httpx.Async
 
     await engine.dispose()
     get_settings.cache_clear()
-    auth_rate_limiter.reset()
 
 
 async def register_and_get_csrf(client: httpx.AsyncClient, email: str, password: str = "StrongPassword123!") -> str:
@@ -49,3 +47,18 @@ async def register_and_get_csrf(client: httpx.AsyncClient, email: str, password:
     csrf = res.json().get("csrf_token") or client.cookies.get("intellideploy_csrf", "")
     assert csrf
     return csrf
+
+
+@pytest.fixture
+def github_member(monkeypatch):
+    """GitHub's repository response for manual attachment integration tests."""
+    import app.api.reports as reports
+    def provider(req):
+        if req.headers.get("authorization") != "Bearer member":
+            return httpx.Response(401)
+        if req.url.path == "/user":
+            return httpx.Response(200, json={"id": 7})
+        return httpx.Response(200, json={"id": 123, "full_name": req.url.path.removeprefix("/repos/"),
+                                        "permissions": {"push": True}})
+    monkeypatch.setattr(reports, "client", lambda origin, auth: httpx.AsyncClient(
+        transport=httpx.MockTransport(provider), base_url=origin, headers={"Authorization": auth}))

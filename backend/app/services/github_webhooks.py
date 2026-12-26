@@ -121,7 +121,7 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
                                    Pipeline.workflow_file == path, Pipeline.branch == branch).limit(1)
         )
         if not pipeline:
-            pipeline = Pipeline(project_id=repo.project_id, repository_id=repo.id,
+            pipeline = Pipeline(webhook_repo_id=repo.github_repo_id, project_id=repo.project_id, repository_id=repo.id,
                                 name=wf_name, workflow_file=path, branch=branch, status="idle")
             db.add(pipeline)
             await db.flush()
@@ -135,6 +135,7 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
             db.add(run)
         elif run.finished_at or (run.status == "running" and status == "queued"):
             return
+        run.webhook_repo_id = repo.github_repo_id
         run.status = status
         run.commit_sha = event.commit_sha
         run.logs = f"GitHub Actions run {run_id}: {conclusion or status}"
@@ -154,6 +155,7 @@ async def _sync_pipeline_or_deployment(db: AsyncSession, event: WebhookEvent, re
         health_status = "unknown"
         db.add(
             Deployment(
+                webhook_repo_id=repo.github_repo_id,
                 project_id=repo.project_id,
                 version=(event.commit_sha or "latest")[:12],
                 commit_sha=event.commit_sha,
@@ -178,8 +180,11 @@ async def process_webhook_event(db: AsyncSession, event: WebhookEvent) -> Webhoo
         event.summary = meta["summary"]
         event.error_message = None
 
-        if event.repository:
+        remote_id = (event.payload.get("repository") or {}).get("id")
+        if event.repository and isinstance(remote_id, int):
             repos = (await db.scalars(select(Repository).where(
+                Repository.access_expires_at > func.now(),
+                Repository.github_repo_id == str(remote_id),
                 func.lower(Repository.full_name) == event.repository.lower()
             ).order_by(Repository.created_at, Repository.id))).all()
             if repos:

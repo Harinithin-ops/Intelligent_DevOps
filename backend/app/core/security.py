@@ -6,9 +6,7 @@ import hmac
 import json
 import secrets
 import time
-from collections import defaultdict, deque
 from datetime import datetime, timezone
-from threading import Lock
 from uuid import uuid4
 
 from fastapi import Request
@@ -99,32 +97,20 @@ def verify_csrf_request(request: Request, settings: Settings | None = None) -> t
     return True, ""
 
 
-class SlidingWindowRateLimiter:
-    """Thread-safe in-memory sliding window rate limiter for auth and abuse protection."""
+async def check_rate_limit(db, key: str, max_attempts: int, window_seconds: int) -> tuple[bool, int]:
+    """Reserve one attempt atomically before the authentication transaction begins."""
+    from sqlalchemy import delete
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+    from app.models.access import RateBucket
 
-    def __init__(self) -> None:
-        self._buckets: dict[str, deque[float]] = defaultdict(deque)
-        self._lock = Lock()
-
-    def check_and_record(self, key: str, max_attempts: int, window_seconds: int) -> tuple[bool, int]:
-        now = time.monotonic()
-        cutoff = now - window_seconds
-        with self._lock:
-            bucket = self._buckets[key]
-            while bucket and bucket[0] < cutoff:
-                bucket.popleft()
-            if len(bucket) >= max_attempts:
-                retry_after = max(1, int(window_seconds - (now - bucket[0])))
-                return False, retry_after
-            bucket.append(now)
-            return True, 0
-
-    def reset(self, key: str | None = None) -> None:
-        with self._lock:
-            if key is None:
-                self._buckets.clear()
-            else:
-                self._buckets.pop(key, None)
-
-
-auth_rate_limiter = SlidingWindowRateLimiter()
+    now = int(time.time())
+    await db.execute(delete(RateBucket).where(RateBucket.ends_at <= now))
+    insert = sqlite_insert if db.get_bind().dialect.name == "sqlite" else pg_insert
+    stmt = insert(RateBucket).values(key=key, ends_at=now + window_seconds, attempts=1)
+    result = await db.scalar(stmt.on_conflict_do_update(
+        index_elements=[RateBucket.key], set_={"attempts": RateBucket.attempts + 1},
+        where=RateBucket.attempts < max_attempts,
+    ).returning(RateBucket.attempts))
+    await db.commit()
+    return result is not None, window_seconds

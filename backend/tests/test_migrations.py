@@ -74,6 +74,8 @@ async def test_pre_alembic_schema_upgrade_preserves_existing_data(tmp_path: Path
         proj_row = conn.execute(text("SELECT name, environment FROM projects WHERE id = :id"), {"id": project_id}).fetchone()
         assert proj_row is not None and proj_row[0] == "Legacy App" and proj_row[1] == "staging"
 
+        assert conn.execute(text("SELECT github_repo_id, access_expires_at FROM repositories WHERE id = :id"),
+                            {"id": repo_id}).one() == (None, None)
         ev_row = conn.execute(text("SELECT delivery_id FROM webhook_events WHERE id = :id"), {"id": event_id}).fetchone()
         assert ev_row is not None and ev_row[0] == "deliv-1"
     verify_engine.dispose()

@@ -80,6 +80,8 @@ export default function Home() {
   const [submittingAuth, setSubmittingAuth] = useState(false);
   const [authError, setAuthError] = useState("");
   const [githubSignInConfigured, setGithubSignInConfigured] = useState(false);
+  const [confirmGithub, setConfirmGithub] = useState(false);
+  const [localDemo, setLocalDemo] = useState(false);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [projects, setProjects] = useState<Project[]>([]);
   const [totalProjects, setTotalProjects] = useState(0);
@@ -88,8 +90,8 @@ export default function Home() {
   const pageLimit = 10;
 
   useEffect(() => {
-    void apiRequest<{ configured: boolean }>("/api/auth/github/status")
-      .then((status) => setGithubSignInConfigured(status.configured))
+    void apiRequest<{ configured: boolean; local_demo: boolean }>("/api/auth/github/status")
+      .then((status) => { setGithubSignInConfigured(status.configured); setLocalDemo(status.local_demo); })
       .catch(() => setGithubSignInConfigured(false));
     const params = new URLSearchParams(window.location.search);
     const code = params.get("auth_error");
@@ -102,9 +104,13 @@ export default function Home() {
       github_exchange_failed: "IntelliDeploy could not verify your GitHub account. Check the App credentials and try again.",
       github_email_unavailable: "GitHub did not return a verified email address. Add and verify an email in GitHub, then try again.",
       github_account_conflict: "This email is already linked to a different GitHub account. Sign in with the linked account or use a different email.",
+      github_password_required: "To link GitHub, sign in with your existing IntelliDeploy email and password within five minutes.",
       github_account_disabled: "This IntelliDeploy account is disabled. Contact your administrator.",
     };
-    const timer = window.setTimeout(() => setAuthError(messages[code] ?? "GitHub sign-in failed. Please try again."), 0);
+    const timer = window.setTimeout(() => {
+      setConfirmGithub(code === "github_password_required");
+      setAuthError(messages[code] ?? "GitHub sign-in failed. Please try again.");
+    }, 0);
     window.history.replaceState({}, "", window.location.pathname);
     return () => window.clearTimeout(timer);
   }, []);
@@ -176,7 +182,7 @@ export default function Home() {
     setSubmittingAuth(true);
     const form = new FormData(event.currentTarget);
     try {
-      const account = await apiRequest<User>(`/api/auth/${authMode === "login" ? "login" : "register"}`, {
+      const account = await apiRequest<User>(`/api/auth/${authMode === "login" ? (confirmGithub ? "login?confirm_github=true" : "login") : "register"}`, {
         method: "POST",
         body: JSON.stringify({
           email: form.get("email"),
@@ -185,6 +191,7 @@ export default function Home() {
       });
       setCsrfToken(account.csrf_token);
       setUser(account);
+      setConfirmGithub(false);
       setCheckingSession(false);
       try {
         await Promise.all([loadDashboard(), loadProjects(0)]);
@@ -295,7 +302,7 @@ export default function Home() {
             </a>
           </div>
           )}
-          {process.env.NODE_ENV === "development" && (
+          {localDemo && (
             <div className="demo-access">
               <button className="refresh-button auth-submit" type="button" onClick={() => void enterDemo()} disabled={submittingAuth}>
                 {submittingAuth ? "Opening workspace…" : "Open demo workspace"}
@@ -320,12 +327,13 @@ export default function Home() {
           </label>
           {authError && <p className="form-error">{authError}</p>}
           <button className="refresh-button auth-submit" type="submit" disabled={submittingAuth}>
-            {submittingAuth ? "Signing in…" : authMode === "login" ? "Sign in" : "Create account"}
+            {submittingAuth ? "Signing in…" : authMode === "login" ? (confirmGithub ? "Verify password and link GitHub" : "Sign in") : "Create account"}
           </button>
           <button
             type="button"
             className="text-button"
             onClick={() => {
+              setConfirmGithub(false);
               setAuthMode(authMode === "login" ? "register" : "login");
               setAuthError("");
             }}

@@ -51,7 +51,7 @@ async def test_production_health_probe_requires_approval_and_stops_at_redirect(t
 
 
 @pytest.mark.asyncio
-async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(test_client, monkeypatch):
+async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(github_member, test_client, monkeypatch):
     csrf = await register_and_get_csrf(test_client, "ops@example.com")
     headers = {"X-CSRF-Token": csrf}
 
@@ -66,7 +66,7 @@ async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(
 
     # 1. Pipeline + Run + Retry
     repo = (await test_client.post(
-        f"/api/projects/{pid}/repositories", headers=headers,
+        f"/api/projects/{pid}/repositories", headers={**headers, "Authorization": "Bearer member"},
         json={"full_name": "hari/hotel-app", "html_url": "https://github.com/hari/hotel-app"},
     )).json()
     original_post = httpx.AsyncClient.post
@@ -106,7 +106,7 @@ async def test_pipelines_deployments_rollback_ai_self_healing_security_and_cost(
     from tests.test_webhooks_and_activity import _sign
     for state in ("in_progress", "completed", "requested"):
         body = json.dumps({
-            "action": state, "repository": {"full_name": "hari/hotel-app"},
+            "action": state, "repository": {"id": 123, "full_name": "hari/hotel-app"},
             "workflow_run": {"id": 42, "head_branch": "main", "status": state,
                              "conclusion": "success" if state == "completed" else None},
         }).encode()

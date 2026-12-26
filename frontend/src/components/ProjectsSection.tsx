@@ -163,10 +163,13 @@ export function ProjectsSection({
     event.preventDefault();
     setError("");
     setNotice("");
+    const form = event.currentTarget;
+    const token = String(new FormData(form).get("githubToken") ?? "").trim();
     const values = repoValues[projectId] ?? { full_name: "", html_url: "", default_branch: "main" };
     try {
       await apiRequest(`/api/projects/${projectId}/repositories`, {
         method: "POST",
+        headers: {Authorization: "Bearer " + token},
         body: JSON.stringify({
           full_name: values.full_name,
           html_url: values.html_url,
@@ -174,7 +177,8 @@ export function ProjectsSection({
         }),
       });
       setRepoValues({ ...repoValues, [projectId]: { full_name: "", html_url: "", default_branch: "main" } });
-      setNotice("Repository attached.");
+      form.reset();
+      setNotice("Repository access verified.");
       await Promise.all([onRefreshProjects(), onRefreshDashboard()]);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not add repository");
@@ -321,6 +325,7 @@ export function ProjectsSection({
                       <GitBranch size={15} />
                       {repo.html_url} · {repo.default_branch}
                     </a>
+                    {!repo.verified && <small>Verification required. Sync this repository in Project Reports or add it again below.</small>}
                     <button
                       type="button"
                       className="icon-button danger-icon"
@@ -336,6 +341,7 @@ export function ProjectsSection({
               <details className="optional-repository">
               <summary>{p.repositories.length ? "Add another repository" : "Add repository manually"}</summary>
               <form className="repo-form-extended" onSubmit={(e) => void addRepository(e, p.id)}>
+                <input name="githubToken" type="password" autoComplete="off" aria-label="GitHub token" placeholder="GitHub token to verify access" required />
                 <input
                   aria-label="Repository owner/name"
                   placeholder="owner/repository"

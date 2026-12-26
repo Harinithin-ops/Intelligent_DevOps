@@ -95,7 +95,7 @@ async def create_pipeline(
     project = await get_owned_project(UUID(payload.project_id), user=user, db=db)
     if payload.repository_id:
         repo = await db.get(Repository, payload.repository_id)
-        if not repo or repo.project_id != project.id:
+        if not repo or not repo.github_repo_id or repo.project_id != project.id:
             raise HTTPException(404, "Repository not found")
     filename = workflow_filename(payload.workflow_file.strip())
     pipeline = Pipeline(
@@ -151,7 +151,7 @@ async def dispatch(db, user, pipeline_id, authorization, branch=None, retry=Fals
         Repository.project_id == pipeline.project_id,
         Repository.id == pipeline.repository_id,
     ).with_for_update())
-    if not repo:
+    if not repo or not repo.github_repo_id:
         raise HTTPException(409, "Register a pipeline with a linked repository first")
     if not re.fullmatch(r"[A-Za-z0-9-]+/[A-Za-z0-9_.-]+", repo.full_name) or repo.full_name.split("/")[1] in (".", ".."):
         raise HTTPException(422, "Invalid GitHub repository name")
