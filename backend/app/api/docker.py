@@ -8,12 +8,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from sqlalchemy import select
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db, require_csrf
 from app.core.security import check_rate_limit
-from app.models.auth import AuditLog, DockerFeed, User, utcnow
+from app.models.auth import AuditLog, DockerFeed, DockerPairing, User, utcnow
 from app.services import docker_hub
 
 
@@ -165,16 +165,88 @@ async def tags(repository: str, page: int = Query(1, ge=1, le=10000),
 async def pair(user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
     personal(user)
     await limit(db, user, "pair")
-    feed = await db.get(DockerFeed, (user.id, "engine"), with_for_update=True)
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    await db.execute(delete(DockerPairing).where(DockerPairing.user_id == user.id))
+    result = await issue_key(db, user.id)
+    await db.commit()
+    return result
+
+
+async def issue_key(db, user_id):
+    feed = await db.get(DockerFeed, (user_id, "engine"), with_for_update=True)
     if not feed:
-        feed = DockerFeed(user_id=user.id, source="engine", account="Docker Engine", namespace="")
+        feed = DockerFeed(user_id=user_id, source="engine", account="Docker Engine", namespace="")
         db.add(feed)
     token = secrets.token_urlsafe(32)
     feed.collector_digest = hashlib.sha256(token.encode()).hexdigest()
     feed.expires_at = utcnow() + timedelta(hours=8)
-    db.add(AuditLog(user_id=user.id, action="docker.paired", resource_type="docker_engine"))
-    await db.commit()
+    db.add(AuditLog(user_id=user_id, action="docker.paired", resource_type="docker_engine"))
+    await db.flush()
     return {"token": token, "engine": describe(feed)}
+
+
+class ApproveDevice(BaseModel):
+    code: str = Field(pattern=r"^[A-Z2-9]{4}-[A-Z2-9]{4}$")
+
+
+class PollDevice(BaseModel):
+    device_token: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+
+
+@router.post("/engine/device/start")
+async def start_device(request: Request, db: AsyncSession = Depends(get_db)):
+    address = request.client.host if request.client else "unknown"
+    allowed, _ = await check_rate_limit(db, f"docker:device:start:{address}", 30, 600)
+    if not allowed:
+        raise HTTPException(429, "Too many pairing requests. Try again later.")
+    now = utcnow()
+    await db.execute(delete(DockerPairing).where(DockerPairing.expires_at <= now))
+    token = secrets.token_urlsafe(32)
+    raw = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(8))
+    code = raw[:4] + "-" + raw[4:]
+    db.add(DockerPairing(digest=hashlib.sha256(token.encode()).hexdigest(),
+                         code=code, expires_at=now + timedelta(minutes=10)))
+    await db.commit()
+    return {"code": code, "device_token": token, "expires_in": 600, "interval": 5}
+
+
+@router.post("/engine/device/approve", dependencies=csrf)
+async def approve_device(body: ApproveDevice, user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    personal(user)
+    await limit(db, user, "device-approve")
+    await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+    approved = await db.scalar(update(DockerPairing).where(
+        DockerPairing.code == body.code, DockerPairing.user_id.is_(None), DockerPairing.expires_at > utcnow(),
+    ).values(user_id=user.id).returning(DockerPairing.digest))
+    if not approved:
+        raise HTTPException(404, "That code expired, was already used, or was entered incorrectly.")
+    await db.commit()
+    return {"status": "approved"}
+
+
+@router.post("/engine/device/poll")
+async def poll_device(body: PollDevice, db: AsyncSession = Depends(get_db)):
+    digest = hashlib.sha256(body.device_token.encode()).hexdigest()
+    pending = await db.get(DockerPairing, digest)
+    if not pending or as_utc(pending.expires_at) <= utcnow():
+        raise HTTPException(404, "Pairing request expired or was already used.")
+    allowed, _ = await check_rate_limit(db, f"docker:device:poll:{digest}", 16, 60)
+    if not allowed:
+        raise HTTPException(429, "Wait five seconds before checking again.")
+    if not pending.user_id:
+        return {"status": "pending"}
+    user = await db.scalar(select(User).where(User.id == pending.user_id).with_for_update())
+    if not user or not user.is_active:
+        raise HTTPException(403, "Pairing account is unavailable.")
+    claimed = await db.scalar(delete(DockerPairing).where(
+        DockerPairing.digest == digest, DockerPairing.user_id == user.id, DockerPairing.expires_at > utcnow(),
+    ).returning(DockerPairing.digest).execution_options(synchronize_session=False))
+    if not claimed:
+        raise HTTPException(404, "Pairing request expired or was already used.")
+    await db.execute(delete(DockerPairing).where(DockerPairing.user_id == user.id))
+    key = await issue_key(db, user.id)
+    await db.commit()
+    return {"status": "approved", **key}
 
 
 @router.post("/engine/snapshot")
@@ -215,9 +287,12 @@ async def upload(request: Request, authorization: str = Header(""), db: AsyncSes
 @router.delete("/{source}", dependencies=csrf)
 async def disconnect(source: Literal["hub", "engine"], user: User = Depends(get_current_user),
                      db: AsyncSession = Depends(get_db)):
+    if source == "engine":
+        await db.scalar(select(User.id).where(User.id == user.id).with_for_update())
+        await db.execute(delete(DockerPairing).where(DockerPairing.user_id == user.id))
     feed = await db.get(DockerFeed, (user.id, source), with_for_update=True)
     if feed:
         await db.delete(feed)
         db.add(AuditLog(user_id=user.id, action="docker.disconnected", resource_type="docker_" + source))
-        await db.commit()
+    await db.commit()
     return {"disconnected": True}

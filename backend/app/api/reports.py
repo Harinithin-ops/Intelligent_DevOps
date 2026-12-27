@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.deps import get_current_user, get_db, get_owned_project, require_csrf
 from app.core.config import get_settings
 from app.services.connection_errors import CredentialRejected
+from app.services import provider_consent
 from app.models.auth import User, GithubConnection, VercelConnection, utcnow
 
 
@@ -93,6 +94,23 @@ async def github_authorization(authorization: str = Header(""), user: User = Dep
     if not saved:
         return ""
     try:
+        if saved.installation_id:
+            expiry = saved.access_expires_at
+            if expiry is None or expiry.replace(tzinfo=timezone.utc) <= utcnow() + timedelta(seconds=60):
+                saved = await db.get(GithubConnection, user.id, with_for_update=True, populate_existing=True)
+                if saved is None:
+                    return ""
+                expiry = saved.access_expires_at
+                if saved.installation_id and (expiry is None or expiry.replace(tzinfo=timezone.utc) <= utcnow() + timedelta(seconds=60)):
+                    cipher = connection_cipher()
+                    refresh = cipher.decrypt((saved.encrypted_refresh_token or "").encode()).decode()
+                    prefix = f"github-refresh:{user.id}:"
+                    if not refresh.startswith(prefix):
+                        raise InvalidToken()
+                    data = await provider_consent.exchange("github", grant_type="refresh_token", refresh_token=refresh[len(prefix):])
+                    token = provider_consent.store_github_tokens(saved, data, cipher)
+                    await db.commit()
+                    return token
         payload = connection_cipher().decrypt(saved.encrypted_token.encode()).decode()
         prefix = f"github:{user.id}:"
         if not payload.startswith(prefix):
@@ -106,7 +124,9 @@ async def github_authorization(authorization: str = Header(""), user: User = Dep
 async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$"),
                        page: int = Query(1, ge=1), authorization: str = Depends(github_authorization),
                        for_import: bool = False,
-                       user: User = Depends(get_current_user)):
+                       incoming: str = Header("", alias="Authorization"),
+                       user: User = Depends(get_current_user), db: AsyncSession = Depends(get_db)):
+    saved = await db.get(GithubConnection, user.id) if authorization and not incoming else None
     async with client(GH, authorization) as api:
         if authorization:
             path = "/user/repos"
@@ -118,7 +138,11 @@ async def repositories(account: str = Query("", pattern=r"^[a-zA-Z0-9-]{0,39}$")
             if not account:
                 raise HTTPException(400, "Enter a public GitHub username or connect a token.")
             path = f"/users/{account}/repos"
-        data = await read(api, path, sort="updated", per_page=100, page=page)
+        if saved and saved.installation_id:
+            data = (await read(api, f"/user/installations/{saved.installation_id}/repositories",
+                               per_page=100, page=page)).get("repositories", [])
+        else:
+            data = await read(api, path, sort="updated", per_page=100, page=page)
         items = [pick(r, "id full_name description language default_branch private archived "
                          "stargazers_count forks_count open_issues_count pushed_at updated_at")
                  for r in data if not for_import or has_repository_membership(r)]
@@ -167,6 +191,8 @@ async def vercel_authorization(authorization: str = Header(""), user: User = Dep
     saved = await db.get(VercelConnection, user.id)
     if not saved:
         raise HTTPException(400, "Connect Vercel first")
+    if saved.installation_id:
+        return await provider_consent.vercel_installation_token(saved.installation_id)
     try:
         payload = connection_cipher().decrypt(saved.encrypted_token.encode()).decode()
         owner, bearer = payload.split(":", 1)
@@ -197,7 +223,7 @@ async def save_connection(team: str = Query("", pattern=r"^[\w-]{0,128}$"),
             raise HTTPException(502, "Vercel could not verify this workspace.")
     encrypted = cipher.encrypt(f"{user.id}:{authorization}".encode()).decode()
     await db.merge(VercelConnection(user_id=user.id, encrypted_token=encrypted, team=team,
-                                     synced_at=utcnow(), last_error=None, credential_expired=False))
+                                     synced_at=utcnow(), last_error=None, credential_expired=False, installation_id=None))
     await db.commit()
     return {"saved": True, "team": team}
 

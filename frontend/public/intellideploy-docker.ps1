@@ -4,6 +4,8 @@
 param(
     [switch]$Preview,
     [switch]$Once,
+    [switch]$ManualKey,
+    [switch]$Reconnect,
     [ValidateSet("https://intellideploy.vercel.app", "http://localhost:8000", "http://127.0.0.1:8000")]
     [string]$Server = "http://localhost:8000"
 )
@@ -65,7 +67,46 @@ if ($Preview) {
     return
 }
 Write-Output "Destination: $Server. Uploading Docker version, container IDs, names, images, states, tags and sizes."
-$secureKey = Read-Host "Paste the temporary collector key from IntelliDeploy" -AsSecureString
+$localData = Join-Path $env:LOCALAPPDATA "IntelliDeploy"
+$profileName = ($Server -replace "[^a-zA-Z0-9]", "_") + ".collector"
+$keyFile = Join-Path $localData $profileName
+
+function Connect-Collector {
+    $device = Invoke-RestMethod -Method Post -Uri "$Server/api/docker/engine/device/start" -MaximumRedirection 0 -TimeoutSec 15
+    $site = if ($Server.StartsWith("https://")) { $Server } else { "http://localhost:3000" }
+    $approvalUrl = "$site/settings?tab=connections&device=docker"
+    Write-Host "Open $approvalUrl and approve the code shown here: $($device.code)"
+    try { Start-Process $approvalUrl } catch { Write-Host "Open the address above in your browser." }
+    $deadline = [DateTimeOffset]::UtcNow.AddSeconds(600)
+    $pollBody = @{device_token = $device.device_token} | ConvertTo-Json -Compress
+    while ([DateTimeOffset]::UtcNow -lt $deadline) {
+        Start-Sleep -Seconds 5
+        try {
+            $answer = Invoke-RestMethod -Method Post -Uri "$Server/api/docker/engine/device/poll" -Body $pollBody -ContentType "application/json" -MaximumRedirection 0 -TimeoutSec 15
+        } catch {
+            $status = $_.Exception.Response.StatusCode
+            if ($status -eq 404 -or $status -eq 403) { throw "Approval expired or was rejected. Run the collector again." }
+            if (!$status -or $status -eq 429 -or [int]$status -ge 500) { continue }
+            throw
+        }
+        if ($answer.status -eq "approved" -and $answer.token -cmatch "^[A-Za-z0-9_-]{43}$") {
+            return ConvertTo-SecureString -AsPlainText -Force -String $answer.token
+        }
+    }
+    throw "Approval expired. Run the collector again to get a new code."
+}
+
+# On Windows, ConvertFrom-SecureString without a key uses the current user's DPAPI.
+if ($ManualKey) {
+    $secureKey = Read-Host "Paste the temporary collector key from IntelliDeploy" -AsSecureString
+} elseif (!$Reconnect -and (Test-Path -LiteralPath $keyFile)) {
+    try { $secureKey = Get-Content -LiteralPath $keyFile -Raw | ConvertTo-SecureString }
+    catch { throw "The stored key is unavailable. Run the collector with -Reconnect." }
+} else {
+    $secureKey = Connect-Collector
+    New-Item -ItemType Directory -Path $localData -Force | Out-Null
+    $secureKey | ConvertFrom-SecureString | Set-Content -LiteralPath $keyFile -NoNewline
+}
 $credential = [System.Net.NetworkCredential]::new("", $secureKey)
 try {
     $failures = 0
@@ -81,7 +122,7 @@ try {
         } catch {
             $status = $_.Exception.Response.StatusCode
             if ($status -eq 401 -or $status -eq 403) {
-                throw "Collector key expired or revoked. Generate a new key in Connections."
+                throw "Collector key expired or was revoked. Run the collector with -Reconnect to approve again."
             }
             if ($Once) { throw }
             $failures++

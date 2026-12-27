@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 import app.core.database as db_module
-from app.api import ai, auth, connections, dashboard, delivery, docker, health, monitoring, operations, pipelines, project_imports, projects, reports, webhooks
+from app.api import ai, auth, connections, dashboard, delivery, docker, health, monitoring, operations, pipelines, project_imports, projects, provider_consent, reports, webhooks
 from app.core.config import PLACEHOLDER_SECRETS, get_settings
 
 logger = logging.getLogger("intellideploy")
@@ -53,6 +53,7 @@ def create_app() -> FastAPI:
 
     application.include_router(health.router)
     application.include_router(connections.router)
+    application.include_router(provider_consent.router)
     application.include_router(delivery.router)
     application.include_router(docker.router)
     application.include_router(reports.router)

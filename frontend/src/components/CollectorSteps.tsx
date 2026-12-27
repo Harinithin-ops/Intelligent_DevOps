@@ -5,7 +5,7 @@ export function CollectorSteps({token}: {token: string}) {
   const [feedback, setFeedback] = useState("");
   const destination = getApiBaseUrl() || window.location.origin;
   const supported = ["https://intellideploy.vercel.app", "http://localhost:8000", "http://127.0.0.1:8000"].includes(destination);
-  const command = `.\\intellideploy-docker.ps1 -Server ${destination}`;
+  const command = `.\\intellideploy-docker.ps1 -Server ${destination} -ManualKey`;
   async function copy(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);

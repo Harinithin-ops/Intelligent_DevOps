@@ -38,6 +38,14 @@ class Settings(BaseSettings):
     github_app_client_secret: str = Field(default="", alias="GITHUB_APP_CLIENT_SECRET")
     github_app_private_key_base64: str = Field(default="", alias="GITHUB_APP_PRIVATE_KEY_BASE64")
     github_app_callback_url: str = Field(default="", alias="GITHUB_APP_CALLBACK_URL")
+    github_connect_app_slug: str = ""
+    github_connect_client_id: str = ""
+    github_connect_client_secret: str = Field(default="", repr=False)
+    github_connect_callback_url: str = ""
+    vercel_integration_slug: str = ""
+    vercel_integration_client_id: str = ""
+    vercel_integration_client_secret: str = Field(default="", repr=False)
+    vercel_integration_callback_url: str = ""
     session_secret: str = Field(
         default="local-development-secret-change-before-deploy",
         alias="SESSION_SECRET",

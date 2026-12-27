@@ -351,16 +351,21 @@ function EngineSetup({
   busy,
   pair,
   keyValue,
+  onOpenConnections,
 }: {
   engine: Data["engine"];
   busy: boolean;
   pair: () => void;
   keyValue: string;
+  onOpenConnections: () => void;
 }) {
   return (
     <section className="panel docker-pair">
       <h2>Pair Docker Desktop</h2>
-      <p>Create a key for the Windows computer running Docker Desktop. Replacing the key disconnects the previous collector.</p>
+      <p>Approve the Windows computer in Connections using the code shown by the collector.</p>
+      <button className="refresh-button ts-button" onClick={onOpenConnections}>Open Docker Desktop setup</button>
+      <details><summary>Advanced · manual pairing key</summary>
+      <p>Replacing the manual key disconnects the previous collector.</p>
       <div className="inline-actions">
         <button className="refresh-button ts-button" disabled={busy} onClick={pair}>
           {engine ? "Replace collector key" : "Generate collector key"}
@@ -368,11 +373,12 @@ function EngineSetup({
         {engine?.expires_at && <small>Key expiry · {date(engine.expires_at)}</small>}
       </div>
       {keyValue && <CollectorSteps token={keyValue}/>}
+      </details>
     </section>
   );
 }
 
-export function DockerWorkspace() {
+export function DockerWorkspace({onOpenConnections}: {onOpenConnections: () => void}) {
   const [source, choose] = useState<Source>("hub");
   const [data, setData] = useState<Data>();
   const [busy, setBusy] = useState(false);
@@ -639,7 +645,7 @@ export function DockerWorkspace() {
             </section>
           )}
           {engine?.synced_at && <EngineInventory engine={engine} />}
-          <EngineSetup engine={engine ?? null} keyValue={keyValue} pair={pair} busy={busy} />
+          <EngineSetup engine={engine ?? null} keyValue={keyValue} pair={pair} busy={busy} onOpenConnections={onOpenConnections} />
         </>
       )}
       {!!feed?.changes.length && (

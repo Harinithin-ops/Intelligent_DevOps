@@ -37,14 +37,12 @@ export default function DocsPage() {
       <p>Press Ctrl+K to search pages and tabs. The browser URL identifies the current tab.</p>
     </section>
     <section><h2 id="github">GitHub · Available</h2>
-      <p>In Settings → Connections, choose Connect GitHub. Create a fine-grained personal access token, choose the repository owner and repositories, then paste the token into IntelliDeploy and save. The account must match your linked GitHub sign-in if you have linked one.</p>
+      <p>In Settings → Connections, install the GitHub App and select the repositories to share. Then choose Connect GitHub to approve access. If browser approval is unavailable, use a fine-grained personal access token under Advanced. The account must match your linked GitHub sign-in if you have linked one.</p>
       <p>Use read access for repository metadata, contents, Actions, pull requests, and issues as needed. IntelliDeploy checks repository membership before attaching a repository. Starting workflows is a separate action requiring an authorized credential with Actions write access and a workflow that supports manual dispatch.</p>
-      <p><strong>Planned:</strong> Connect repositories by approving a GitHub App installation instead of pasting a personal access token.</p>
     </section>
     <section><h2 id="vercel">Vercel · Available</h2>
-      <p>In Settings → Connections, choose Connect Vercel and paste a token for the workspace that owns your projects. Set the team slug or ID only if you need a different workspace. Import your projects from Projects → Import.</p>
+      <p>In Settings → Connections, choose Connect Vercel and approve the IntelliDeploy integration for the workspace that owns your projects. If browser approval is unavailable, use a Vercel token under Advanced. Import your projects from Projects → Import.</p>
       <p>A Vercel project can be imported before GitHub access is verified. Connect GitHub and return to the import screen to attach the repository. Logs depend on the deployment and your Vercel token’s access.</p>
-      <p><strong>Planned:</strong> Provider approval through the IntelliDeploy connectable account integration.</p>
     </section>
     <section><h2 id="docker-hub">Docker Hub · Available</h2>
       <p>In Settings → Connections, choose Docker Hub and enter your Docker ID for public images. For private images, select the private option and paste a read-only personal access token. Set the organization namespace only if the images belong to an organization.</p>
@@ -52,14 +50,13 @@ export default function DocsPage() {
     </section>
     <section><h2 id="docker-desktop">Docker Desktop · Available</h2>
       <ol>
-        <li>Start Docker Desktop on Windows. In Settings → Connections, create a pairing key and download the collector.</li>
-        <li>Open PowerShell in the download folder. Review the script and run the command shown on the pairing card.</li>
-        <li>Paste the key when prompted. Leave PowerShell running for updates. Choose Test in the connection card to confirm the first upload.</li>
+        <li>Start Docker Desktop on Windows. In Settings → Connections, open Docker Desktop setup and download the collector.</li>
+        <li>Open PowerShell in the download folder. Review the script and run the command shown on the setup card.</li>
+        <li>Sign in to IntelliDeploy in the browser. Enter the code from PowerShell and approve your computer. Leave PowerShell running for updates.</li>
       </ol>
       <CopyCommand label="Preview the local Docker inventory without uploading" command={".\\intellideploy-docker.ps1 -Preview"} />
       <CopyCommand label="Send one snapshot to the hosted workspace" command={".\\intellideploy-docker.ps1 -Server https://intellideploy.vercel.app -Once"} />
-      <p>Use the destination shown on your pairing card for a local workspace. The key expires after eight hours. Generating a replacement revokes the previous key.</p>
-      <p><strong>Planned:</strong> Approve the computer in your browser without copying a pairing key.</p>
+      <p>Use the destination shown on the setup card for a local workspace. Browser codes last 10 minutes. The collector stores its upload key using Windows account encryption. The key expires after eight hours; use <code>-Reconnect</code> to approve again. Manual pairing is available under Advanced.</p>
     </section>
     <section><h2 id="monitoring">Delivery and monitoring · Available</h2>
       <p>Choose a project in Delivery to follow commit, workflow, deployment, and health records when available. Use Workflows for runs and Deployments for Vercel deployment history. An accepted dispatch does not mean the workflow succeeded.</p>

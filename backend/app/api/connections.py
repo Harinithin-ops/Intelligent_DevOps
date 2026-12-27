@@ -11,7 +11,7 @@ from app.api.deps import get_current_user, get_db, require_csrf
 from app.api.docker import as_utc, limit, personal, record
 from app.models.auth import DockerFeed, GithubConnection, User, VercelConnection, utcnow
 from app.models.projects import Project, Repository
-from app.services import docker_hub
+from app.services import docker_hub, provider_consent
 from app.services.connection_errors import CredentialRejected
 
 router = APIRouter(prefix="/api/connections", dependencies=[Depends(reports.private)])
@@ -40,7 +40,12 @@ def describe(provider, row):
                 status, message = "pending", "Waiting for the first upload with this key."
             elif utcnow() - synced > timedelta(minutes=3):
                 status, message = "error", "No snapshot in three minutes. Check the collector on your computer."
-    return {"provider": provider, "status": status, "account": account, "synced_at": synced, "message": message}
+    result = {"provider": provider, "status": status, "account": account, "synced_at": synced, "message": message}
+    if provider in ("github", "vercel"):
+        result["browser_available"] = provider_consent.available(provider)
+    if provider == "github" and result["browser_available"]:
+        result["install_url"] = "https://github.com/apps/" + provider_consent.configuration(provider)[0] + "/installations/new"
+    return result
 
 
 async def saved_row(db, user, provider, lock=False):
@@ -58,7 +63,7 @@ async def connection(provider: Provider, user: User = Depends(get_current_user),
     return describe(provider, await saved_row(db, user, provider))
 
 
-async def github_account(token, user):
+async def github_account(token, user, installation=None):
     if not token:
         raise HTTPException(400, "Enter a GitHub access token.")
     async with reports.client(reports.GH, token) as api:
@@ -67,7 +72,8 @@ async def github_account(token, user):
             raise HTTPException(502, "GitHub could not verify the account.")
         if user.github_user_id and str(profile["id"]) != user.github_user_id:
             raise HTTPException(403, "Use a token from your linked GitHub account.")
-        if not isinstance(await reports.read(api, "/user/repos", per_page=1), list):
+        rows = await reports.read(api, f"/user/installations/{installation}/repositories" if installation else "/user/repos", per_page=1)
+        if not isinstance(rows.get("repositories") if installation else rows, list):
             raise HTTPException(502, "GitHub could not list repositories.")
         return profile["login"]
 
@@ -91,6 +97,7 @@ async def save_github(authorization: str = Header(""), user: User = Depends(get_
     if previous and previous.account != account:
         await expire_repository_access(db, user)
     row = await db.merge(GithubConnection(user_id=user.id, account=account, encrypted_token=encrypted,
+                                          installation_id=None, encrypted_refresh_token=None, access_expires_at=None,
                                           synced_at=utcnow(), last_error=None, credential_expired=False))
     await db.commit()
     return describe("github", row)
@@ -119,7 +126,7 @@ async def test_connection(provider: Provider, user: User = Depends(get_current_u
             record(row, inventory)
         elif provider == "github":
             token = await reports.github_authorization("", user, db)
-            row.account = await github_account(token, user)
+            row.account = await github_account(token, user, row.installation_id)
         else:
             token = await reports.vercel_authorization("", user, db)
             params = {"teamId" if row.team.startswith("team_") else "slug": row.team} if row.team else {}

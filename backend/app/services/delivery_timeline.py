@@ -77,9 +77,15 @@ async def sync_project(db, project, user):
     repos = (await db.scalars(select(Repository).where(
         Repository.project_id == project.id, Repository.access_expires_at > datetime.now(timezone.utc)
     ))).all()
-    for repo in repos:
+    token = ""
+    if repos:
         try:
             token = await reports.github_authorization("", user, db)
+        except HTTPException:
+            errors.append("GitHub could not be synchronized. Check the saved connection and repository access.")
+            repos = []
+    for repo in repos:
+        try:
             await reports.verified_repository(repo.full_name, token, user)
             async with reports.client(reports.GH, token) as api:
                 commits = await reports.read(api, f"/repos/{repo.full_name}/commits", per_page=20)

@@ -131,7 +131,10 @@ export default function Home() {
 
   // The Docker deep link also survives the GitHub sign-in redirect.
   const openRequestedWorkspace = () => {
-    if (sessionStorage.getItem("intellideploy.openDocker") === "yes") {
+    if (sessionStorage.getItem("intellideploy.approveDocker") === "yes") {
+      sessionStorage.removeItem("intellideploy.approveDocker");
+      window.history.replaceState(null, "", "/settings?tab=connections&device=docker");
+    } else if (sessionStorage.getItem("intellideploy.openDocker") === "yes") {
       sessionStorage.removeItem("intellideploy.openDocker");
       window.history.replaceState(null, "", destinationFor("Docker").href);
     }
@@ -154,6 +157,7 @@ export default function Home() {
   useEffect(() => {
     let cancelled = false;
     const url = new URL(window.location.href);
+    if (url.searchParams.get("device") === "docker") sessionStorage.setItem("intellideploy.approveDocker", "yes");
     if (url.searchParams.get("connect") === "docker") {
       sessionStorage.setItem("intellideploy.openDocker", "yes");
       url.searchParams.delete("connect");
@@ -481,7 +485,7 @@ export default function Home() {
           <Connections projectId={sourceProjectId} onOpenProjects={() => chooseSection("Project reports")}
             onProjectChange={async () => { await Promise.all([loadProjects(), loadDashboard()]); }} />
         ) : active === "Docker" ? (
-          <DockerWorkspace />
+          <DockerWorkspace onOpenConnections={() => chooseSection("Connections")} />
         ) : active === "Project reports" ? (
           <>
           <div className="dashboard-content"><ProjectImport onOpenConnections={() => chooseSection("Connections")} onImported={async () => {
