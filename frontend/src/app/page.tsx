@@ -19,6 +19,7 @@ import { OverviewSection } from "@/components/OverviewSection";
 import { ProjectsSection } from "@/components/ProjectsSection";
 import { ProjectImport } from "@/components/ProjectImport";
 import { ProjectReports } from "@/components/ProjectReports";
+import { PublicLinks } from "@/components/PublicPage";
 import { apiRequest, getApiBaseUrl, setCsrfToken } from "@/services/api";
 import type { DashboardOverview, PaginatedProjects, Project, User } from "@/types/api";
 
@@ -366,6 +367,7 @@ export default function Home() {
           >
             {authMode === "login" ? "Create an account" : "Back to sign in"}
           </button>
+          <PublicLinks />
         </form>
         </div>
       </main>
