@@ -2,27 +2,14 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
-  Activity,
   Bell,
-  Bot,
   ChevronLeft,
   ChevronRight,
-  CircleAlert,
-  CloudCog,
-  Container,
-  Coins,
-  FolderGit2,
-  Gauge,
   GitBranch,
-  HeartPulse,
   Menu,
-  PlayCircle,
-  Cable,
   RefreshCw,
-  ScanSearch,
   Search,
   X,
-  ServerCog,
 } from "lucide-react";
 
 import { Connections } from "@/components/Connections";
@@ -30,31 +17,42 @@ import { DockerWorkspace } from "@/components/DockerWorkspace";
 import { OperationsSection } from "@/components/OperationsSections";
 import { OverviewSection } from "@/components/OverviewSection";
 import { ProjectsSection } from "@/components/ProjectsSection";
+import { ProjectImport } from "@/components/ProjectImport";
 import { ProjectReports } from "@/components/ProjectReports";
 import { apiRequest, getApiBaseUrl, setCsrfToken } from "@/services/api";
 import type { DashboardOverview, PaginatedProjects, Project, User } from "@/types/api";
 
-const navigation = [
-  { title: "Workspace", items: [["Overview", Gauge], ["Projects", FolderGit2], ["Project reports", GitBranch], ["Connections", Cable]] },
-  { title: "Delivery", items: [["CI/CD Pipelines", GitBranch], ["Deployments", PlayCircle]] },
-  { title: "Operations", items: [["Infrastructure", ServerCog], ["Docker", Container], ["Live Monitoring", Activity], ["Self-Healing", HeartPulse], ["Incident Management", CircleAlert]] },
-  { title: "Insights", items: [["AI Intelligence", Bot], ["Security Scanner", ScanSearch], ["Cost Optimization", Coins]] },
-] as const;
+import { destinationFor, destinationFromUrl, destinations, pages } from "./workspace-navigation";
 
 export default function Home() {
   const [dashboard, setDashboard] = useState<DashboardOverview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState("Overview");
+  const [sourceProjectId, setSourceProjectId] = useState<string>();
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [projectId, selectProject] = useState("");
   const [searchRequest, requestSearch] = useState(0);
   const [filter, setFilter] = useState("");
-  const groups = navigation.map(group => ({
-    title: group.title,
-    items: group.items.filter(([name]) => name.toLowerCase().includes(filter.trim().toLowerCase())),
-  })).filter(group => group.items.length);
+  const current = destinationFor(active);
+  const page = current.page;
+  const query = filter.trim().toLowerCase();
+  const searchResults = query ? destinations.filter(({ page, tab }) =>
+    [page.label, tab.label, tab.section, ...(tab.aliases ?? [])]
+      .some(label => label.toLowerCase().includes(query)),
+  ) : [];
+  useEffect(() => {
+    function restore() {
+      setActive(destinationFromUrl(new URL(window.location.href)).tab.section);
+      setSourceProjectId(undefined);
+      setFilter("");
+      setMobileOpen(false);
+    }
+    window.addEventListener("popstate", restore);
+    return () => window.removeEventListener("popstate", restore);
+  }, []);
+
 
   useEffect(() => {
     if (!searchRequest) return;
@@ -90,7 +88,6 @@ export default function Home() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [totalProjects, setTotalProjects] = useState(0);
   const [projectError, setProjectError] = useState<string | null>(null);
-  const [sourceProjectId, setSourceProjectId] = useState<string>();
   const [pageOffset, setPageOffset] = useState(0);
   const pageLimit = 10;
 
@@ -116,7 +113,7 @@ export default function Home() {
       setConfirmGithub(code === "github_password_required");
       setAuthError(messages[code] ?? "GitHub sign-in failed. Please try again.");
     }, 0);
-    window.history.replaceState({}, "", window.location.pathname);
+    window.history.replaceState({}, "", window.location.pathname + (params.get("tab") ? "?tab=" + encodeURIComponent(params.get("tab")!) : ""));
     return () => window.clearTimeout(timer);
   }, []);
 
@@ -135,8 +132,9 @@ export default function Home() {
   const openRequestedWorkspace = () => {
     if (sessionStorage.getItem("intellideploy.openDocker") === "yes") {
       sessionStorage.removeItem("intellideploy.openDocker");
-      setActive("Docker");
+      window.history.replaceState(null, "", destinationFor("Docker").href);
     }
+    setActive(destinationFromUrl(new URL(window.location.href)).tab.section);
   };
 
   const loadDashboard = useCallback(async () => {
@@ -261,6 +259,7 @@ export default function Home() {
     setTotalProjects(0);
     setProjectError(null);
     setPageOffset(0);
+    window.history.replaceState(null, "", "/");
     setActive("Overview");
     setFilter("");
     setMobileOpen(false);
@@ -269,7 +268,11 @@ export default function Home() {
   const chooseSection = (name: string, sourceProject?: string) => {
     setFilter("");
     window.scrollTo(0, 0);
-    setActive(name);
+    const destination = destinationFor(name);
+    if (window.location.pathname + window.location.search !== destination.href) {
+      window.history.pushState(null, "", destination.href);
+    }
+    setActive(destination.tab.section);
     setSourceProjectId(sourceProject);
     requestAnimationFrame(() => document.getElementById("workspace-title")?.focus({ preventScroll: true }));
     setMobileOpen(false);
@@ -386,42 +389,34 @@ export default function Home() {
         </div>
         <label className="section-search">
           <Search size={16} />
-          <input id="section-search" type="search" placeholder="Find a section" aria-label="Find a section"
+          <input id="section-search" type="search" placeholder="Find a page or tab" aria-label="Find a section"
             value={filter} onChange={event => setFilter(event.target.value)}
             onKeyDown={event => {
-              if (event.key === "Enter" && groups.length) chooseSection(groups[0].items[0][0]);
+              if (event.key === "Enter" && searchResults.length) chooseSection(searchResults[0].tab.section);
             }} />
           {!filter && <kbd>Ctrl K</kbd>}
         </label>
-        <nav className="nav-list">
-          {!groups.length && <p role="status">No matching sections</p>}
-          {groups.map((group) => (
-            <div className="nav-group" key={group.title}>
-              <p className="nav-group-title">{group.title}</p>
-              {group.items.map(([name, Icon]) => (
-                <button
-                  key={name}
-                  className={`nav-item ${active === name ? "active" : ""}`}
-                  onClick={() => chooseSection(name)}
-                  title={name}
-                  aria-current={active === name ? "page" : undefined}
-                >
-                  <Icon size={18} strokeWidth={1.7} />
-                  <span>{name}</span>
-                </button>
-              ))}
-            </div>
+        <nav className="nav-list" aria-label={query ? "Search results" : "Workspace pages"}>
+          {query ? searchResults.length ? searchResults.map(({ page, tab }) => (
+            <button className="nav-item" key={tab.section} onClick={() => chooseSection(tab.section)}>
+              <page.icon size={18} /><span>{page.label}{tab.id && " / " + tab.label}</span>
+            </button>
+          )) : <p role="status">No matching pages or tabs</p> : pages.filter(item => item.path !== "settings").map(item => (
+            <button className={`nav-item ${page.path === item.path ? "active" : ""}`} key={item.path}
+              title={item.label} aria-current={page.path === item.path ? "page" : undefined}
+              onClick={() => chooseSection(item.tabs[0].section)}>
+              <item.icon size={18} strokeWidth={1.7} /><span>{item.label}</span>
+            </button>
           ))}
         </nav>
         <div className="sidebar-bottom">
-          <button
-            className={`nav-item ${active === "Settings" ? "active" : ""}`}
-            onClick={() => chooseSection("Settings")}
-            title="Settings"
-          >
-            <CloudCog size={18} strokeWidth={1.7} />
-            <span>Settings</span>
-          </button>
+          {pages.filter(item => item.path === "settings").map(item => (
+            <button className={`nav-item ${page.path === item.path ? "active" : ""}`} key={item.path}
+              title={item.label} aria-current={page.path === item.path ? "page" : undefined}
+              onClick={() => chooseSection(item.tabs[0].section)}>
+              <item.icon size={18} strokeWidth={1.7} /><span>{item.label}</span>
+            </button>
+          ))}
           <div className="environment-card">
             <span className={`status-pip ${!error && dashboard?.services.database === "ok" ? "good" : ""}`} />
             <div>
@@ -443,8 +438,7 @@ export default function Home() {
               <Menu size={20} />
             </button>
             <div>
-              <span className="section-parent">{navigation.find(group => group.items.some(([name]) => name === active))?.title ?? "Account"}</span>
-              <h1 tabIndex={-1} id="workspace-title" className="ts-title">{active}</h1>
+              <h1 tabIndex={-1} id="workspace-title" className="ts-title">{page.label}</h1>
             </div>
           </div>
           <div className="header-actions">
@@ -462,6 +456,16 @@ export default function Home() {
           </div>
         </header>
 
+        {page.path && <nav className="workspace-tabs" aria-label={page.label + " tabs"}>
+          {destinations.filter(entry => entry.page.path === page.path).map(({tab, href}) => (
+            <a key={tab.id} href={href} aria-current={tab.id === current.tab.id ? "page" : undefined}
+              onClick={event => {
+                if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                chooseSection(tab.section);
+              }}>{tab.label}</a>
+          ))}
+        </nav>}
         {active === "Overview" ? (
           <OverviewSection
             dashboard={dashboard}
@@ -472,24 +476,25 @@ export default function Home() {
             selectProject={selectProject}
           />
         ) : active === "Connections" ? (
-          <Connections projectId={sourceProjectId} onOpenProjects={() => chooseSection("Projects")}
+          <Connections projectId={sourceProjectId} onOpenProjects={() => chooseSection("Project reports")}
             onProjectChange={async () => { await Promise.all([loadProjects(), loadDashboard()]); }} />
         ) : active === "Docker" ? (
           <DockerWorkspace />
         ) : active === "Project reports" ? (
-          <ProjectReports openConnections={() => chooseSection("Connections")} openImport={() => chooseSection("Projects")}
+          <>
+          <div className="dashboard-content"><ProjectImport onOpenConnections={() => chooseSection("Connections")} onImported={async () => {
+            setPageOffset(0);
+            await Promise.all([loadProjects(0), loadDashboard()]);
+          }} /></div>
+          <ProjectReports openConnections={() => chooseSection("Connections")} openImport={() => document.getElementById("project-import-title")?.scrollIntoView()}
             connected={!!user.github_connected} onConnected={async () => {
             setPageOffset(0);
             await Promise.all([loadProjects(0), loadDashboard()]);
           }}/>
+          </>
         ) : active === "Projects" ? (
           <ProjectsSection
-            onOpenConnections={() => chooseSection("Connections")}
             onEditSources={(id) => chooseSection("Connections", id)}
-            onImported={async () => {
-              setPageOffset(0);
-              await Promise.all([loadProjects(0), loadDashboard()]);
-            }}
             projects={projects}
             error={projectError}
             totalProjects={totalProjects}

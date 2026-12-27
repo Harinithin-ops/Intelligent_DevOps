@@ -5,6 +5,7 @@ import { RefreshCw } from "lucide-react";
 import { apiRequest } from "@/services/api";
 
 import type { AlertRecord, AnomalyRecord, AuditLogRecord, CostReportRecord, DeploymentRecord, IncidentRecord, MetricRecord, PaginatedProjects, Pipeline, PipelineRun, PredictionRecord, Project, RecoveryActionRecord, RecoveryPolicyRecord, SecurityScanRecord, User } from "@/types/api";
+import { DeliveryTimeline } from "./DeliveryTimeline";
 import { PipelinePage } from "./PipelinePage";
 import { DeploymentsPage } from "./DeploymentsPage";
 import { MonitoringPage } from "./MonitoringPage";
@@ -55,6 +56,8 @@ const message = (e: unknown) => (e instanceof Error ? e.message : "Could not loa
 async function read(section: string, id: string, signal: AbortSignal): Promise<Data> {
   const get = <T,>(path: string) => apiRequest<T>("/api/" + path + "?project_id=" + id, { signal });
   switch (section) {
+    case "Timeline":
+      return {};
     case "CI/CD Pipelines":
       return get<{ pipelines: Pipeline[]; runs: PipelineRun[] }>("pipelines");
     case "Deployments":
@@ -76,7 +79,10 @@ async function read(section: string, id: string, signal: AbortSignal): Promise<D
       return { policies, actions };
     }
     case "Incident Management":
-      return { incidents: await get<IncidentRecord[]>("incidents") };
+      {
+        const [incidents, alerts] = await Promise.all([get<IncidentRecord[]>("incidents"), get<AlertRecord[]>("monitoring/alerts")]);
+        return { incidents, alerts };
+      }
     case "AI Intelligence": {
       const [anomalies, predictions, metrics] = await Promise.all([
         get<AnomalyRecord[]>("ai/anomalies"),
@@ -89,7 +95,9 @@ async function read(section: string, id: string, signal: AbortSignal): Promise<D
       return { scans: await get<SecurityScanRecord[]>("security/scans") };
     case "Cost Optimization":
       return { costs: await get<CostReportRecord[]>("cost/reports") };
-    case "Settings": {
+    case "Settings":
+    case "Developer":
+    case "Audit log": {
       const [auditLogs, infraStatus] = await Promise.all([
         apiRequest<AuditLogRecord[]>("/api/auth/audit-logs", { signal }),
         apiRequest<Infra>("/api/infrastructure/status", { signal }),
@@ -122,7 +130,7 @@ export function OperationsSection(props: Props) {
     });
     return () => ctrl.abort();
   }, [reload]);
-  if (props.section === "Settings") return <Workspace {...props} key="account" projects={[]} />;
+  if (["Settings", "Developer", "Audit log"].includes(props.section)) return <Workspace {...props} key={props.section} projects={[]} />;
   if (failure)
     return (
       <div className="dashboard-content">
@@ -316,13 +324,15 @@ function Workspace(props: Props & { projects: Project[]; project?: Project }) {
         <>
           {section === "CI/CD Pipelines" && <PipelinePage {...model} />}
           {project && section === "Deployments" && <DeploymentsPage {...model} />}
-          {project && (live || section === "Infrastructure") && <MonitoringPage {...model} services={props.services} />}
+          {section === "Timeline" && <DeliveryTimeline projectId={id} />}
+          {project && live && <MonitoringPage {...model} />}
+          {project && section === "Incident Management" && <MonitoringPage {...model} alertsOnly />}
           {section === "Self-Healing" && <RecoveryPage {...model} />}
           {section === "Incident Management" && <IncidentsPage {...model} />}
           {section === "AI Intelligence" && <IntelligencePage {...model} />}
           {project && section === "Security Scanner" && <SecurityPage {...model} />}
           {project && section === "Cost Optimization" && <CostsPage {...model} />}
-          {section === "Settings" && <SettingsPage {...model} />}
+          {["Settings", "Developer", "Audit log"].includes(section) && <SettingsPage {...model} services={props.services} />}
         </>
       )}
     </div>

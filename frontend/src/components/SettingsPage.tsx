@@ -4,13 +4,16 @@ import { when } from "./RecordViews";
 import type { WorkspaceModel } from "./OperationsSections";
 
 type Props = Pick<WorkspaceModel,
+  | "section"
   | "onOpenDocker"
   | "user"
   | "infraStatus"
   | "auditLogs"
->;
+> & { services?: { api: string; database: string } };
 
 export function SettingsPage({
+  section,
+  services,
   onOpenDocker,
   user,
   infraStatus,
@@ -18,7 +21,7 @@ export function SettingsPage({
 }: Props) {
   return (
     <>
-      <section className="panel table-panel">
+      {section === "Settings" && <section className="panel table-panel">
         <div className="panel-heading">
           <div>
             <h2>Account & security</h2>
@@ -35,14 +38,15 @@ export function SettingsPage({
         <p className="muted-copy">
           GitHub Webhook Callback: <code>{getApiBaseUrl()}/api/webhooks/github</code>
         </p>
-      </section>
-      <section className="panel table-panel">
+      </section>}
+      {section === "Developer" && <section className="panel table-panel">
         <div className="panel-heading">
           <div>
-            <h2>Connections</h2>
+            <h2>Developer configuration</h2>
             <p>Connect source control and container runtime to unlock live project signals.</p>
           </div>
         </div>
+        <p>API: {services?.api ?? "Unknown"} · Database: {services?.database ?? "Unknown"}</p>
         <div className="integration-grid">
           <article className="integration-card">
             <div className="integration-card-top">
@@ -94,8 +98,8 @@ export function SettingsPage({
         <p className="integration-config-note">
           Backend configuration uses environment variables. Secret values are never shown here.
         </p>
-      </section>
-      <section className="panel table-panel">
+      </section>}
+      {section === "Audit log" && <section className="panel table-panel">
         <h2>
           Recent security audit logs <span className="muted-copy">({auditLogs.length})</span>
         </h2>
@@ -115,7 +119,7 @@ export function SettingsPage({
             </p>
           )}
         </div>
-      </section>
+      </section>}
     </>
   );
 }

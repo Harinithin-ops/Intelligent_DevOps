@@ -2,12 +2,48 @@ import { WebsiteHistory } from "./WebsiteHistory";
 import { Records, State, Summary, Trend, readings, value, when, words } from "./RecordViews";
 import type { WorkspaceModel } from "./OperationsSections";
 
-export function MonitoringPage({ services, onOpenDocker, project, id, busy, live, metrics, alerts, infraStatus, run, post, form, probe, approved }: Pick<WorkspaceModel, "onOpenDocker" | "project" | "id" | "busy" | "live" | "metrics" | "alerts" | "infraStatus" | "run" | "post" | "form" | "probe" | "approved"> & { services?: { api: string; database: string; monitoring: string } }) {
+export function MonitoringPage({ alertsOnly, project, id, busy, metrics, alerts, run, post, form, probe, approved }: Pick<WorkspaceModel, "project" | "id" | "busy" | "metrics" | "alerts" | "run" | "post" | "form" | "probe" | "approved"> & { alertsOnly?: boolean }) {
   if (!project) return null;
+  if (alertsOnly) return (
+    <Records
+          title="Alerts"
+          items={alerts}
+          category={(a) => a.status}
+          hint="Up to 50 · open alerts first"
+          empty="No alerts recorded."
+        >
+          {(a) => (
+            <>
+              <div>
+                <strong>{a.message}</strong>
+                <small>
+                  {when(a.triggered_at)} · {a.severity} · {words(a.metric_name)}
+                  {a.resolved_at && " · resolved " + when(a.resolved_at)}
+                </small>
+              </div>
+              <div className="inline-actions">
+                <State status={a.status} />
+                {a.status === "open" && (
+                  <button
+                    className="refresh-button"
+                    disabled={busy}
+                    onClick={() =>
+                      void run(async () => {
+                        await post("monitoring/alerts/" + a.id + "/resolve");
+                        return "Alert resolved.";
+                      })
+                    }
+                  >
+                    Resolve alert
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </Records>
+  );
   return (
     <>
-      {live ? (
-        <>
           <WebsiteHistory key={id} projectId={id} />
           <Summary
             items={[
@@ -64,26 +100,7 @@ export function MonitoringPage({ services, onOpenDocker, project, id, busy, live
               </button>
             </div>
           </section>
-        </>
-      ) : (
-        <>
-          <Summary
-            items={[
-              [
-                "Docker workspace",
-                infraStatus?.docker_hub_namespace || (infraStatus?.docker_engine_synced_at ? "Imported" : "No import"),
-                infraStatus?.docker_engine_synced_at ? "Engine snapshot · " + when(infraStatus.docker_engine_synced_at) : "No engine snapshot",
-              ],
-              ["Kubernetes", infraStatus?.kubernetes_configured ? "Configured" : "Not configured"],
-              ["Prometheus", infraStatus?.prometheus_configured ? "Configured" : "Not configured"],
-            ]}
-          />
-          <section className="panel service-list"><h3>Workspace services</h3>
-            {(["api", "database"] as const).map(key => <div key={key}><span>{key === "api" ? "API" : "Database"}</span>
-              <span>{services ? (services[key] === "ok" ? "Available" : "Unavailable") : "No service check yet"}</span></div>)}
-          </section>
-          <div><button className="refresh-button" onClick={onOpenDocker}>Open Docker inventory</button></div>
-          <details className="panel ops-tools">
+      <details className="panel ops-tools">
             <summary>Record a measurement manually</summary>
             <p>
               Enter only the values you measured. Manual samples can trigger alerts and affect
@@ -125,47 +142,7 @@ export function MonitoringPage({ services, onOpenDocker, project, id, busy, live
               </button>
             </form>
           </details>
-        </>
-      )}
       <Trend metrics={metrics} />
-      {live && (
-        <Records
-          title="Alerts"
-          items={alerts}
-          category={(a) => a.status}
-          hint="Up to 50 · open alerts first"
-          empty="No alerts recorded."
-        >
-          {(a) => (
-            <>
-              <div>
-                <strong>{a.message}</strong>
-                <small>
-                  {when(a.triggered_at)} · {a.severity} · {words(a.metric_name)}
-                  {a.resolved_at && " · resolved " + when(a.resolved_at)}
-                </small>
-              </div>
-              <div className="inline-actions">
-                <State status={a.status} />
-                {a.status === "open" && (
-                  <button
-                    className="refresh-button"
-                    disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await post("monitoring/alerts/" + a.id + "/resolve");
-                        return "Alert resolved.";
-                      })
-                    }
-                  >
-                    Resolve alert
-                  </button>
-                )}
-              </div>
-            </>
-          )}
-        </Records>
-      )}
       <Records
         title="Measurements"
         items={metrics}

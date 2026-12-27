@@ -5,7 +5,6 @@ import { CircleAlert, GitBranch, Pencil, RefreshCw, Trash2, Webhook } from "luci
 
 import { apiRequest, getApiBaseUrl } from "@/services/api";
 import type { PaginatedWebhookEvents, Project, WebhookEvent } from "@/types/api";
-import { ProjectImport } from "./ProjectImport";
 
 export function ProjectsSection({
   projects,
@@ -16,9 +15,7 @@ export function ProjectsSection({
   onChangePage,
   onRefreshProjects,
   onRefreshDashboard,
-  onOpenConnections,
   onEditSources,
-  onImported,
 }: {
   projects: Project[];
   error: string | null;
@@ -28,9 +25,7 @@ export function ProjectsSection({
   onChangePage: (offset: number) => void;
   onRefreshProjects: () => Promise<void>;
   onRefreshDashboard: () => Promise<void>;
-  onOpenConnections: () => void;
   onEditSources: (id: string) => void;
-  onImported: () => Promise<void>;
 }) {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -205,8 +200,6 @@ export function ProjectsSection({
         </section>
       )}
       {notice && <section className="notice-banner">{notice}</section>}
-
-      <ProjectImport onOpenConnections={onOpenConnections} onImported={onImported} />
 
       <details className="panel project-create">
         <summary>Create a project manually</summary>

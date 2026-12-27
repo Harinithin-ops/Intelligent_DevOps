@@ -1,5 +1,4 @@
 import { LinkedDeployments } from "./ProjectReports";
-import { DeliveryTimeline } from "./DeliveryTimeline";
 import { Records, State, when } from "./RecordViews";
 
 import type { WorkspaceModel } from "./OperationsSections";
@@ -27,7 +26,6 @@ export function DeploymentsPage({
   if (!project) return null;
   return (
     <>
-      <DeliveryTimeline key={id} projectId={id} />
       {project.vercel_project_id ? (
         <details className="panel ops-tools"><summary>Vercel deployment history and logs</summary>
           <LinkedDeployments projectId={id} />
